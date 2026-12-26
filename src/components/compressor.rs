@@ -1,0 +1,272 @@
+//! The [`Compressor`] component.
+//!
+//! Mirrors `tespy.components.turbomachinery.Compressor` for Phase 1.
+//! Contributes the structural equations (mass-flow and fluid equality), the
+//! energy balance and the isentropic-efficiency equation, plus the
+//! pressure-ratio structure when `pr` is set.
+//!
+//! Equations (SI units):
+//! - mass flow equality: `m_in - m_out = 0`
+//! - fluid equality: `x_in - x_out = 0` (per fluid)
+//! - energy balance: `P - m_in * (h_out - h_in) = 0`
+//! - isentropic efficiency:
+//!   `(h_out - h_in) * eta_s - (h_out_s - h_in) = 0`
+//! - pressure ratio (when set): `p_out - pr * p_in = 0`
+
+use super::base::{Component, ComponentBase, CompId, EquationKey};
+use crate::connections::Connection;
+use crate::data::SimpleDataContainer;
+use crate::fluid::{FluidBackend, MixingRule};
+
+/// A compressor: one fluid inlet, one fluid outlet, optional power connector.
+#[derive(Debug, Clone)]
+pub struct Compressor {
+    pub base: ComponentBase,
+    /// Isentropic efficiency (dimensionless).
+    pub eta_s: f64,
+    /// Pressure ratio `p_out / p_in` (dimensionless, optional).
+    pub pr: Option<f64>,
+    /// Power input, W.
+    pub power: f64,
+}
+
+impl Compressor {
+    /// Create a compressor with the given handle and label.
+    pub fn new(id: CompId, label: &str) -> Self {
+        let mut base = ComponentBase::new(id, label);
+        base.params.set(
+            "eta_s",
+            SimpleDataContainer::with_value(f64::NAN, f64::NAN, None),
+        );
+        base.params.set(
+            "P",
+            SimpleDataContainer::with_value(f64::NAN, f64::NAN, None),
+        );
+        Compressor {
+            base,
+            eta_s: f64::NAN,
+            pr: None,
+            power: f64::NAN,
+        }
+    }
+
+    /// Set the isentropic efficiency.
+    pub fn set_eta_s(&mut self, eta_s: f64) {
+        self.eta_s = eta_s;
+        self.base.params.set(
+            "eta_s",
+            SimpleDataContainer::with_value(eta_s, eta_s, None),
+        );
+    }
+
+    /// Set the pressure ratio.
+    pub fn set_pr(&mut self, pr: f64) {
+        self.pr = Some(pr);
+        self.base.params.set(
+            "pr",
+            SimpleDataContainer::with_value(pr, pr, None),
+        );
+    }
+
+    /// Set the power.
+    pub fn set_power(&mut self, power: f64) {
+        self.power = power;
+        self.base.params.set(
+            "P",
+            SimpleDataContainer::with_value(power, power, None),
+        );
+    }
+}
+
+impl Component for Compressor {
+    fn base(&self) -> &ComponentBase {
+        &self.base
+    }
+    fn base_mut(&mut self) -> &mut ComponentBase {
+        &mut self.base
+    }
+    fn kind(&self) -> &str {
+        "Compressor"
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+
+    fn equation_keys(&self) -> Vec<EquationKey> {
+        let mut keys = vec![
+            EquationKey::MassFlowEquality,
+            EquationKey::FluidEquality,
+            EquationKey::EnergyBalance,
+            EquationKey::IsentropicEfficiency,
+        ];
+        if self.pr.is_some() {
+            keys.push(EquationKey::PressureRatio);
+        }
+        keys
+    }
+
+    fn eval_residual(
+        &self,
+        key: &EquationKey,
+        conns: &[Connection],
+        backend: &dyn FluidBackend,
+    ) -> Option<f64> {
+        let i = self.base.inlet()?;
+        let o = self.base.outlet()?;
+        let ci = &conns[i.0];
+        let co = &conns[o.0];
+        let m_in = ci.base().m;
+        let m_out = co.base().m;
+        let h_in = ci.base().h;
+        let h_out = co.base().h;
+        let p_in = ci.base().p;
+        let p_out = co.base().p;
+
+        match key {
+            EquationKey::MassFlowEquality => Some(m_in - m_out),
+            EquationKey::FluidEquality => {
+                let n = ci.base().fluid.mass_fractions.len().max(1);
+                let mut sum = 0.0;
+                for k in 0..n {
+                    let xi = ci.base().fluid.mass_fractions.get(k).copied().unwrap_or(0.0);
+                    let xo = co.base().fluid.mass_fractions.get(k).copied().unwrap_or(0.0);
+                    sum += (xi - xo).abs();
+                }
+                Some(sum)
+            }
+            EquationKey::EnergyBalance => {
+                Some(self.power - m_in * (h_out - h_in))
+            }
+            EquationKey::IsentropicEfficiency => {
+                let fluid = ci.base().fluid.fluids.first()?;
+                let rule = MixingRule::IDEAL_COND;
+                let h_out_s = backend
+                    .isentropic(fluid, p_in, h_in, p_out, rule)
+                    .ok()?;
+                Some((h_out - h_in) * self.eta_s - (h_out_s - h_in))
+            }
+            EquationKey::PressureRatio => {
+                let pr = self.pr?;
+                Some(p_out - pr * p_in)
+            }
+            _ => None,
+        }
+    }
+
+    fn dependents(
+        &self,
+        key: &EquationKey,
+    ) -> Vec<(crate::connections::ConnId, crate::units::Quantity)> {
+        let i = self.base.inlet();
+        let o = self.base.outlet();
+        match key {
+            EquationKey::MassFlowEquality => {
+                let mut v = Vec::new();
+                if let Some(i) = i {
+                    v.push((i, crate::units::Quantity::MassFlow));
+                }
+                if let Some(o) = o {
+                    v.push((o, crate::units::Quantity::MassFlow));
+                }
+                v
+            }
+            EquationKey::FluidEquality => Vec::new(),
+            EquationKey::EnergyBalance => {
+                let mut v = Vec::new();
+                if let Some(i) = i {
+                    v.push((i, crate::units::Quantity::MassFlow));
+                    v.push((i, crate::units::Quantity::Enthalpy));
+                }
+                if let Some(o) = o {
+                    v.push((o, crate::units::Quantity::Enthalpy));
+                }
+                v
+            }
+            EquationKey::IsentropicEfficiency => {
+                let mut v = Vec::new();
+                if let Some(i) = i {
+                    v.push((i, crate::units::Quantity::Pressure));
+                    v.push((i, crate::units::Quantity::Enthalpy));
+                }
+                if let Some(o) = o {
+                    v.push((o, crate::units::Quantity::Pressure));
+                    v.push((o, crate::units::Quantity::Enthalpy));
+                }
+                v
+            }
+            EquationKey::PressureRatio => {
+                let mut v = Vec::new();
+                if let Some(i) = i {
+                    v.push((i, crate::units::Quantity::Pressure));
+                }
+                if let Some(o) = o {
+                    v.push((o, crate::units::Quantity::Pressure));
+                }
+                v
+            }
+            _ => Vec::new(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::components::CompId;
+    use crate::connections::{ConnId, Connection, ConnectionBase};
+    use crate::fluid::MockFluidBackend;
+
+    fn make_network() -> (Compressor, Vec<Connection>) {
+        let mut comp = Compressor::new(CompId(0), "compressor");
+        comp.set_eta_s(0.8);
+        comp.set_pr(4.0);
+        let mut inc = Connection::new(ConnectionBase::new(
+            ConnId(0),
+            "inc",
+            (CompId(1), "out1".into()),
+            (CompId(0), "in1".into()),
+        ));
+        inc.base_mut().m = 1.0;
+        inc.base_mut().p = 1e5;
+        inc.base_mut().h = 300e3;
+        inc.base_mut().fluid = crate::data::FluidComposition::from_map(&[
+            ("air".to_string(), 1.0),
+        ]);
+        let mut outg = Connection::new(ConnectionBase::new(
+            ConnId(1),
+            "outg",
+            (CompId(0), "out1".into()),
+            (CompId(2), "in1".into()),
+        ));
+        outg.base_mut().m = 1.0;
+        outg.base_mut().p = 4e5;
+        outg.base_mut().h = 500e3;
+        outg.base_mut().fluid = crate::data::FluidComposition::from_map(&[
+            ("air".to_string(), 1.0),
+        ]);
+        comp.base.inl.push(ConnId(0));
+        comp.base.outl.push(ConnId(1));
+        (comp, vec![inc, outg])
+    }
+
+    #[test]
+    fn pressure_ratio_residual() {
+        let (comp, conns) = make_network();
+        let b = MockFluidBackend::new();
+        let r = comp.eval_residual(&EquationKey::PressureRatio, &conns, &b);
+        assert!(r.is_some());
+        // p_out - pr*p_in = 4e5 - 4*1e5 = 0
+        assert!(r.unwrap().abs() < 1e-9);
+    }
+
+    #[test]
+    fn eta_s_residual_form() {
+        let (comp, conns) = make_network();
+        let b = MockFluidBackend::new();
+        let r = comp.eval_residual(&EquationKey::IsentropicEfficiency, &conns, &b);
+        assert!(r.is_some());
+    }
+}

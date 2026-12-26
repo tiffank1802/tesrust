@@ -321,4 +321,32 @@ mod tests {
         let outg = nw.connection(ConnId(1));
         assert!(outg.base().h > h_in);
     }
+
+    #[test]
+    fn structure_graph_covers_vc_cycle() {
+        // Validate that the structural graph is built for a multi-component
+        // VC cycle (the full solve with component-variable P/Q is next).
+        use crate::components::{Compressor, CycleCloser, SimpleHeatExchanger, Valve};
+        let mut nw = Network::new();
+        let _cycle = nw.add_component(CycleCloser::new(CompId(0), "cycle"));
+        let _comp = nw.add_component(Compressor::new(CompId(1), "compressor"));
+        let _cond = nw.add_component(SimpleHeatExchanger::new(CompId(2), "condenser"));
+        let _valve = nw.add_component(Valve::new(CompId(3), "valve"));
+        let _evap = nw.add_component(SimpleHeatExchanger::new(CompId(4), "evaporator"));
+        for i in 0..5 {
+            nw.add_connection(Connection::new(ConnectionBase::new(
+                ConnId(i),
+                &format!("c{i}"),
+                (CompId(i % 5), "out1".into()),
+                (CompId((i + 1) % 5), "in1".into()),
+            )));
+        }
+        nw.check_topology().unwrap();
+        let comp_refs: Vec<&dyn Component> =
+            nw.components.iter().map(|c| c.as_ref()).collect();
+        let graph = StructureGraph::build(&comp_refs, &nw.connections);
+        // 5 components contribute equations; the graph is non-trivial.
+        assert!(graph.num_equations() >= 15);
+        assert!(graph.num_variables() >= 10);
+    }
 }

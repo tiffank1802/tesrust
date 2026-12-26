@@ -11,8 +11,20 @@
 
 mod base;
 mod basics;
+mod compressor;
+mod cycle_closer;
+mod pipe;
 mod pump;
+mod simple_heat_exchanger;
+mod turbine;
+mod valve;
 
 pub use base::{Component, ComponentBase, CompId, EquationKey};
 pub use basics::{Sink, Source};
+pub use compressor::Compressor;
+pub use cycle_closer::CycleCloser;
+pub use pipe::Pipe;
 pub use pump::Pump;
+pub use simple_heat_exchanger::SimpleHeatExchanger;
+pub use turbine::Turbine;
+pub use valve::Valve;
