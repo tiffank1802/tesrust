@@ -1,0 +1,16 @@
+//! Fluid-property backends.
+//!
+//! Every thermodynamic property (temperature, entropy, specific volume, …)
+//! is delegated to a [`FluidBackend`]. TESPy uses a single CoolProp-backed
+//! implementation; the Rust port keeps the same abstraction so that a
+//! deterministic [`MockFluidBackend`] can drive the solver in isolation
+//! (DIRECTIVES.md §3), with the CoolProp FFI backend added later behind a
+//! feature flag.
+
+mod backend;
+mod mock;
+mod properties;
+
+pub use backend::{FluidBackend, Phase, PropertyBundle};
+pub use mock::MockFluidBackend;
+pub use properties::{MixingRule, MixingRuleRegistry};

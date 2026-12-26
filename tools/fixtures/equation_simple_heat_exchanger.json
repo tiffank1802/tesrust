@@ -1,0 +1,43 @@
+{
+  "reference": "tespy-0.11.4",
+  "generator": "tools/gen_reference.py",
+  "name": "equation_simple_heat_exchanger",
+  "description": "SimpleHeatExchanger: energy balance, UA and darcy at a perturbed state.",
+  "type": "equation_unit",
+  "component": {
+    "label": "hx",
+    "type": "SimpleHeatExchanger"
+  },
+  "connections": [
+    {
+      "label": "inc",
+      "m": 1.0,
+      "p": 300000.0,
+      "h": 84194.24925874211,
+      "fluid": {
+        "water": 1.0
+      }
+    },
+    {
+      "label": "outg",
+      "m": 1.0,
+      "p": 299685.51791524765,
+      "h": 84194.24925874211,
+      "fluid": {
+        "water": 1.0
+      }
+    }
+  ],
+  "equations": {
+    "Q": 1000.0,
+    "zeta_d4": {
+      "error": "'Component hx has no attribute None.'"
+    },
+    "darcy_group": 0.21678206503520414,
+    "hw_group": null,
+    "UA_group": -999.5627051456453,
+    "UA_char_group": {
+      "error": "CharLine cannot be evaluated at nan."
+    }
+  }
+}

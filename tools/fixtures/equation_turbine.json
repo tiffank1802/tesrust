@@ -1,0 +1,39 @@
+{
+  "reference": "tespy-0.11.4",
+  "generator": "tools/gen_reference.py",
+  "name": "equation_turbine",
+  "description": "Turbine: energy balance and eta_s at a perturbed state.",
+  "type": "equation_unit",
+  "component": {
+    "label": "turbine",
+    "type": "Turbine"
+  },
+  "connections": [
+    {
+      "label": "inc",
+      "m": 1.0,
+      "p": 1000000.0,
+      "h": 3479100.4072968904,
+      "fluid": {
+        "water": 1.0
+      }
+    },
+    {
+      "label": "outg",
+      "m": 1.0,
+      "p": 100000.0,
+      "h": 2938790.7105283053,
+      "fluid": {
+        "water": 1.0
+      }
+    }
+  ],
+  "equations": {
+    "P": 1000.0,
+    "eta_s": -1000.0,
+    "eta_s_char": {
+      "error": "CharLine cannot be evaluated at nan."
+    },
+    "cone": null
+  }
+}

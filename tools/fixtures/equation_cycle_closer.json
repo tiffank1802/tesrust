@@ -1,0 +1,32 @@
+{
+  "reference": "tespy-0.11.4",
+  "generator": "tools/gen_reference.py",
+  "name": "equation_cycle_closer",
+  "description": "CycleCloser: pressure and enthalpy equality structure at a perturbed state.",
+  "type": "equation_unit",
+  "component": {
+    "label": "cycle",
+    "type": "CycleCloser"
+  },
+  "connections": [
+    {
+      "label": "c4",
+      "m": 0.05,
+      "p": 342216.0,
+      "h": 406264.1019465283,
+      "fluid": {
+        "R134a": 1.0
+      }
+    },
+    {
+      "label": "cc",
+      "m": 0.05,
+      "p": 342216.0,
+      "h": 407264.1019465283,
+      "fluid": {
+        "R134a": 1.0
+      }
+    }
+  ],
+  "equations": {}
+}

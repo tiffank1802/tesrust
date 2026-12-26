@@ -1,0 +1,149 @@
+{
+  "reference": "tespy-0.11.4",
+  "generator": "tools/gen_reference.py",
+  "name": "source_pump_sink",
+  "description": "Minimal Source -> Pump -> Sink, single-component vertical slice.",
+  "status": 0,
+  "network": {
+    "connections": {
+      "inc": {
+        "label": "inc",
+        "m": 1.0,
+        "p": 100000.0,
+        "h": 84006.0539428507,
+        "T": 293.1499999999942,
+        "v": 0.0010017966787675412,
+        "x": 0.0,
+        "vol": 0.0010017966787675412,
+        "s": 296.4631107342745,
+        "fluid": {
+          "water": 1.0
+        },
+        "mixing_rule": "ideal-cond",
+        "specifications": {
+          "m": {
+            "val": 1.0,
+            "val_SI": 1.0
+          },
+          "p": {
+            "val": 1.0,
+            "val_SI": 100000.0
+          },
+          "T": {
+            "val": 20.0,
+            "val_SI": 293.1499999999942
+          }
+        }
+      },
+      "outg": {
+        "label": "outg",
+        "m": 1.0,
+        "p": 500000.0,
+        "h": 84506.90662846544,
+        "T": 293.17976397362634,
+        "v": 0.0010016190823964029,
+        "x": 0.0,
+        "vol": 0.0010016190823964029,
+        "s": 296.8047940318032,
+        "fluid": {
+          "water": 1.0
+        },
+        "mixing_rule": "ideal-cond",
+        "specifications": {
+          "p": {
+            "val": 5.0,
+            "val_SI": 500000.0
+          }
+        }
+      }
+    },
+    "components": {
+      "pump": {
+        "label": "pump",
+        "type": "Pump",
+        "parameters": {
+          "P": {
+            "container": "ComponentProperties",
+            "val_SI": 500.8526856147364,
+            "val": 500.8526856147364,
+            "is_set": false,
+            "is_var": false,
+            "unit": "watt"
+          },
+          "pr": {
+            "container": "ComponentProperties",
+            "val_SI": 5.0,
+            "val": 5.0,
+            "is_set": false,
+            "is_var": false,
+            "unit": "dimensionless"
+          },
+          "dp": {
+            "container": "ComponentProperties",
+            "val_SI": -400000.0,
+            "val": -4.0,
+            "is_set": false,
+            "is_var": false,
+            "unit": "bar"
+          },
+          "eta": {
+            "container": "ComponentProperties",
+            "val_SI": 0.8000729216719334,
+            "val": 0.8000729216719334,
+            "is_set": false,
+            "is_var": false,
+            "unit": "dimensionless"
+          },
+          "eta_s": {
+            "container": "ComponentProperties",
+            "val_SI": 0.8,
+            "val": 0.8,
+            "is_set": true,
+            "is_var": false,
+            "unit": "dimensionless"
+          },
+          "eta_s_char": {
+            "container": "ComponentCharacteristics",
+            "is_set": false
+          },
+          "flow_char": {
+            "container": "ComponentCharacteristics",
+            "is_set": false
+          },
+          "frequency": {
+            "container": "ComponentProperties",
+            "val_SI": null,
+            "val": null,
+            "is_set": false,
+            "is_var": false,
+            "unit": "1 / second"
+          },
+          "eta_flow_map": {
+            "container": "ComponentCharacteristicMaps",
+            "is_set": false
+          },
+          "eta_flow_group": {
+            "container": "GroupedComponentProperties",
+            "is_set": false
+          },
+          "head_flow_map": {
+            "container": "ComponentCharacteristicMaps",
+            "is_set": false
+          },
+          "head_flow_map_group": {
+            "container": "GroupedComponentProperties",
+            "is_set": false
+          },
+          "head": {
+            "container": "ComponentProperties",
+            "val_SI": 40.861932617868135,
+            "val": 40.861932617868135,
+            "is_set": false,
+            "is_var": false,
+            "unit": "meter"
+          }
+        }
+      }
+    }
+  }
+}

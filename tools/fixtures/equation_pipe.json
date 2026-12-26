@@ -1,0 +1,50 @@
+{
+  "reference": "tespy-0.11.4",
+  "generator": "tools/gen_reference.py",
+  "name": "equation_pipe",
+  "description": "Pipe: energy balance, zeta_d4 and darcy pressure drop at a perturbed state.",
+  "type": "equation_unit",
+  "component": {
+    "label": "pipe",
+    "type": "Pipe"
+  },
+  "connections": [
+    {
+      "label": "inc",
+      "m": 1.0,
+      "p": 300000.0,
+      "h": 84194.24925874211,
+      "fluid": {
+        "water": 1.0
+      }
+    },
+    {
+      "label": "outg",
+      "m": 1.0,
+      "p": 299371.03590642964,
+      "h": 84194.24925874211,
+      "fluid": {
+        "water": 1.0
+      }
+    }
+  ],
+  "equations": {
+    "Q": 1000.0,
+    "zeta_d4": {
+      "error": "'Component pipe has no attribute None.'"
+    },
+    "darcy_group": 0.4335632576377293,
+    "hw_group": null,
+    "UA_group": null,
+    "UA_char_group": {
+      "error": "CharLine cannot be evaluated at nan."
+    },
+    "Q_ohc_group_surface": {
+      "error": "For now, we don't support T [nan K] below Ttriple [59.75 K]"
+    },
+    "Q_ohc_group_subsurface": {
+      "error": "'soil'"
+    },
+    "flow_speed_group": 0.0
+  }
+}

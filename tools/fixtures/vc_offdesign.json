@@ -1,0 +1,568 @@
+{
+  "reference": "tespy-0.11.4",
+  "generator": "tools/gen_reference.py",
+  "name": "vc_offdesign",
+  "description": "Vapour-compression refrigeration cycle, offdesign point.",
+  "status": 0,
+  "network": {
+    "connections": {
+      "c1": {
+        "label": "c1",
+        "m": 0.06,
+        "p": 1200000.0,
+        "h": 439893.5626651796,
+        "T": 335.0486957219385,
+        "v": 0.0011171646461210166,
+        "x": 1.0,
+        "vol": 0.018619410768683613,
+        "s": 1763.3104069030105,
+        "fluid": {
+          "R134a": 1.0
+        },
+        "mixing_rule": "ideal-cond",
+        "specifications": {
+          "p": {
+            "val": 12.0,
+            "val_SI": 1200000.0
+          }
+        }
+      },
+      "c2": {
+        "label": "c2",
+        "m": 0.06,
+        "p": 1176000.0,
+        "h": 406164.1019465283,
+        "T": 318.6813335128755,
+        "v": 0.000928908055403793,
+        "x": 0.90083140996818,
+        "vol": 0.01548180092339655,
+        "s": 1660.1815004635066,
+        "fluid": {
+          "R134a": 1.0
+        },
+        "mixing_rule": "ideal-cond",
+        "specifications": {}
+      },
+      "c3": {
+        "label": "c3",
+        "m": 0.06,
+        "p": 352800.0,
+        "h": 406164.1019465283,
+        "T": 283.3421661056084,
+        "v": 0.003562756580550367,
+        "x": 1.0,
+        "vol": 0.05937927634250612,
+        "s": 1740.4442422760917,
+        "fluid": {
+          "R134a": 1.0
+        },
+        "mixing_rule": "ideal-cond",
+        "specifications": {}
+      },
+      "c4": {
+        "label": "c4",
+        "m": 0.06,
+        "p": 342216.0,
+        "h": 406264.1019465283,
+        "T": 283.15000000004505,
+        "v": 0.0036818831314342063,
+        "x": 1.0,
+        "vol": 0.06136471885723677,
+        "s": 1743.052829810004,
+        "fluid": {
+          "R134a": 1.0
+        },
+        "mixing_rule": "ideal-cond",
+        "specifications": {
+          "m": {
+            "val": 0.06,
+            "val_SI": 0.06
+          },
+          "T": {
+            "val": 10.0,
+            "val_SI": 283.15000000004505
+          }
+        }
+      },
+      "cc": {
+        "label": "cc",
+        "m": 0.06,
+        "p": 342216.0,
+        "h": 406264.1019465283,
+        "T": 283.15000000004505,
+        "v": 0.0036818831314342063,
+        "x": 1.0,
+        "vol": 0.06136471885723677,
+        "s": 1743.052829810004,
+        "fluid": {
+          "R134a": 1.0
+        },
+        "mixing_rule": "ideal-cond",
+        "specifications": {}
+      }
+    },
+    "components": {
+      "cycle": {
+        "label": "cycle",
+        "type": "CycleCloser",
+        "parameters": {
+          "mass_deviation": {
+            "container": "ComponentProperties",
+            "val_SI": 0.0,
+            "val": 0.0,
+            "is_set": false,
+            "is_var": false,
+            "design": 0.0,
+            "unit": "kilogram / second"
+          },
+          "fluid_deviation": {
+            "container": "ComponentProperties",
+            "val_SI": 0.0,
+            "val": 0.0,
+            "is_set": false,
+            "is_var": false,
+            "design": 0.0,
+            "unit": "dimensionless"
+          }
+        }
+      },
+      "compressor": {
+        "label": "compressor",
+        "type": "Compressor",
+        "parameters": {
+          "P": {
+            "container": "ComponentProperties",
+            "val_SI": 2017.767643119078,
+            "val": 2017.767643119078,
+            "is_set": false,
+            "is_var": false,
+            "design": 1681.4730359325652,
+            "unit": "watt"
+          },
+          "pr": {
+            "container": "ComponentProperties",
+            "val_SI": 3.5065572620800896,
+            "val": 3.5065572620800896,
+            "is_set": false,
+            "is_var": false,
+            "design": 3.5065572620800896,
+            "unit": "dimensionless"
+          },
+          "dp": {
+            "container": "ComponentProperties",
+            "val_SI": -857784.0,
+            "val": -8.57784,
+            "is_set": false,
+            "is_var": false,
+            "design": -857784.0,
+            "unit": "bar"
+          },
+          "eta_s": {
+            "container": "ComponentProperties",
+            "val_SI": 0.8000000000000004,
+            "val": 0.8,
+            "is_set": true,
+            "is_var": false,
+            "design": 0.8,
+            "unit": "dimensionless"
+          },
+          "eta_s_char": {
+            "container": "ComponentCharacteristics",
+            "is_set": false
+          },
+          "igva": {
+            "container": "ComponentProperties",
+            "val_SI": null,
+            "val": null,
+            "is_set": false,
+            "is_var": false,
+            "unit": "degree"
+          }
+        }
+      },
+      "condenser": {
+        "label": "condenser",
+        "type": "SimpleHeatExchanger",
+        "parameters": {
+          "Q": {
+            "container": "ComponentProperties",
+            "val_SI": -2023.767643119078,
+            "val": -2023.767643119078,
+            "is_set": false,
+            "is_var": false,
+            "design": -1686.4730359325652,
+            "unit": "watt"
+          },
+          "pr": {
+            "container": "ComponentProperties",
+            "val_SI": 0.98,
+            "val": 0.98,
+            "is_set": true,
+            "is_var": false,
+            "design": 0.98,
+            "unit": "dimensionless"
+          },
+          "dp": {
+            "container": "ComponentProperties",
+            "val_SI": 24000.0,
+            "val": 0.24000000000000002,
+            "is_set": false,
+            "is_var": false,
+            "design": 24000.000000000004,
+            "unit": "bar"
+          },
+          "zeta_d4": {
+            "container": "ComponentProperties",
+            "val_SI": 482368216.619779,
+            "val": 482368216.619779,
+            "is_set": false,
+            "is_var": false,
+            "design": 694610231.9324816,
+            "unit": "dimensionless"
+          },
+          "zeta": {
+            "container": "ComponentProperties",
+            "val_SI": 482368216.619779,
+            "val": 482368216.619779,
+            "is_set": false,
+            "is_var": false,
+            "design": 694610231.9324816,
+            "unit": "dimensionless"
+          },
+          "D": {
+            "container": "ComponentProperties",
+            "val_SI": null,
+            "val": null,
+            "is_set": false,
+            "is_var": false,
+            "unit": "meter"
+          },
+          "L": {
+            "container": "ComponentProperties",
+            "val_SI": null,
+            "val": null,
+            "is_set": false,
+            "is_var": false,
+            "unit": "meter"
+          },
+          "ks": {
+            "container": "ComponentProperties",
+            "val_SI": null,
+            "val": null,
+            "is_set": false,
+            "is_var": false,
+            "unit": "meter"
+          },
+          "ks_HW": {
+            "container": "ComponentProperties",
+            "val_SI": null,
+            "val": null,
+            "is_set": false,
+            "is_var": false,
+            "unit": "dimensionless"
+          },
+          "UA": {
+            "container": "ComponentProperties",
+            "val_SI": null,
+            "val": null,
+            "is_set": false,
+            "is_var": false,
+            "unit": "watt / kelvin"
+          },
+          "kA": {
+            "container": "ComponentProperties",
+            "val_SI": null,
+            "val": null,
+            "is_set": false,
+            "is_var": false,
+            "unit": "watt / kelvin"
+          },
+          "lmtd": {
+            "container": "ComponentProperties",
+            "val_SI": null,
+            "val": null,
+            "is_set": false,
+            "is_var": false,
+            "unit": "delta_degree_Celsius"
+          },
+          "UA_char": {
+            "container": "ComponentCharacteristics",
+            "is_set": false
+          },
+          "kA_char": {
+            "container": "ComponentCharacteristics",
+            "is_set": false
+          },
+          "Tamb": {
+            "container": "ComponentProperties",
+            "val_SI": null,
+            "val": null,
+            "is_set": false,
+            "is_var": false,
+            "unit": "degree_Celsius"
+          },
+          "dissipative": {
+            "container": "SimpleDataContainer",
+            "val": null,
+            "is_set": false
+          },
+          "darcy_group": {
+            "container": "GroupedComponentProperties",
+            "is_set": false
+          },
+          "hw_group": {
+            "container": "GroupedComponentProperties",
+            "is_set": false
+          },
+          "UA_group": {
+            "container": "GroupedComponentProperties",
+            "is_set": false
+          },
+          "kA_group": {
+            "container": "GroupedComponentProperties",
+            "is_set": false
+          },
+          "UA_char_group": {
+            "container": "GroupedComponentProperties",
+            "is_set": false
+          },
+          "kA_char_group": {
+            "container": "GroupedComponentProperties",
+            "is_set": false
+          }
+        }
+      },
+      "valve": {
+        "label": "valve",
+        "type": "Valve",
+        "parameters": {
+          "pr": {
+            "container": "ComponentProperties",
+            "val_SI": 0.3,
+            "val": 0.3,
+            "is_set": true,
+            "is_var": false,
+            "design": 0.3,
+            "unit": "dimensionless"
+          },
+          "dp": {
+            "container": "ComponentProperties",
+            "val_SI": 823200.0,
+            "val": 8.232000000000001,
+            "is_set": false,
+            "is_var": false,
+            "design": 823200.0000000001,
+            "unit": "bar"
+          },
+          "zeta_d4": {
+            "container": "ComponentProperties",
+            "val_SI": 7536792222.81144,
+            "val": 7536792222.81144,
+            "is_set": false,
+            "is_var": false,
+            "design": 10852980800.848473,
+            "unit": "dimensionless"
+          },
+          "zeta": {
+            "container": "ComponentProperties",
+            "val_SI": 7536792222.81144,
+            "val": 7536792222.81144,
+            "is_set": false,
+            "is_var": false,
+            "design": 10852980800.848473,
+            "unit": "dimensionless"
+          },
+          "dp_char": {
+            "container": "ComponentCharacteristics",
+            "is_set": false
+          },
+          "Kv": {
+            "container": "ComponentProperties",
+            "val_SI": null,
+            "val": null,
+            "is_set": false,
+            "is_var": false,
+            "unit": "dimensionless"
+          },
+          "Kv_char": {
+            "container": "ComponentCharacteristics",
+            "is_set": false
+          },
+          "opening": {
+            "container": "ComponentProperties",
+            "val_SI": null,
+            "val": null,
+            "is_set": false,
+            "is_var": false,
+            "unit": "dimensionless"
+          },
+          "Kv_char_group": {
+            "container": "GroupedComponentProperties",
+            "is_set": false
+          },
+          "Kv_analytical": {
+            "container": "SimpleDataContainer",
+            "val": null,
+            "is_set": false
+          },
+          "Kv_char_analytical_group": {
+            "container": "GroupedComponentProperties",
+            "is_set": false
+          }
+        }
+      },
+      "evaporator": {
+        "label": "evaporator",
+        "type": "SimpleHeatExchanger",
+        "parameters": {
+          "Q": {
+            "container": "ComponentProperties",
+            "val_SI": 6.0,
+            "val": 6.0,
+            "is_set": true,
+            "is_var": false,
+            "design": 5.0,
+            "unit": "watt"
+          },
+          "pr": {
+            "container": "ComponentProperties",
+            "val_SI": 0.97,
+            "val": 0.97,
+            "is_set": true,
+            "is_var": false,
+            "design": 0.97,
+            "unit": "dimensionless"
+          },
+          "dp": {
+            "container": "ComponentProperties",
+            "val_SI": 10584.0,
+            "val": 0.10584,
+            "is_set": false,
+            "is_var": false,
+            "design": 10584.0,
+            "unit": "bar"
+          },
+          "zeta_d4": {
+            "container": "ComponentProperties",
+            "val_SI": 60078840.54855364,
+            "val": 60078840.54855364,
+            "is_set": false,
+            "is_var": false,
+            "design": 86513530.38991721,
+            "unit": "dimensionless"
+          },
+          "zeta": {
+            "container": "ComponentProperties",
+            "val_SI": 60078840.54855364,
+            "val": 60078840.54855364,
+            "is_set": false,
+            "is_var": false,
+            "design": 86513530.38991721,
+            "unit": "dimensionless"
+          },
+          "D": {
+            "container": "ComponentProperties",
+            "val_SI": null,
+            "val": null,
+            "is_set": false,
+            "is_var": false,
+            "unit": "meter"
+          },
+          "L": {
+            "container": "ComponentProperties",
+            "val_SI": null,
+            "val": null,
+            "is_set": false,
+            "is_var": false,
+            "unit": "meter"
+          },
+          "ks": {
+            "container": "ComponentProperties",
+            "val_SI": null,
+            "val": null,
+            "is_set": false,
+            "is_var": false,
+            "unit": "meter"
+          },
+          "ks_HW": {
+            "container": "ComponentProperties",
+            "val_SI": null,
+            "val": null,
+            "is_set": false,
+            "is_var": false,
+            "unit": "dimensionless"
+          },
+          "UA": {
+            "container": "ComponentProperties",
+            "val_SI": null,
+            "val": null,
+            "is_set": false,
+            "is_var": false,
+            "unit": "watt / kelvin"
+          },
+          "kA": {
+            "container": "ComponentProperties",
+            "val_SI": null,
+            "val": null,
+            "is_set": false,
+            "is_var": false,
+            "unit": "watt / kelvin"
+          },
+          "lmtd": {
+            "container": "ComponentProperties",
+            "val_SI": null,
+            "val": null,
+            "is_set": false,
+            "is_var": false,
+            "unit": "delta_degree_Celsius"
+          },
+          "UA_char": {
+            "container": "ComponentCharacteristics",
+            "is_set": false
+          },
+          "kA_char": {
+            "container": "ComponentCharacteristics",
+            "is_set": false
+          },
+          "Tamb": {
+            "container": "ComponentProperties",
+            "val_SI": null,
+            "val": null,
+            "is_set": false,
+            "is_var": false,
+            "unit": "degree_Celsius"
+          },
+          "dissipative": {
+            "container": "SimpleDataContainer",
+            "val": null,
+            "is_set": false
+          },
+          "darcy_group": {
+            "container": "GroupedComponentProperties",
+            "is_set": false
+          },
+          "hw_group": {
+            "container": "GroupedComponentProperties",
+            "is_set": false
+          },
+          "UA_group": {
+            "container": "GroupedComponentProperties",
+            "is_set": false
+          },
+          "kA_group": {
+            "container": "GroupedComponentProperties",
+            "is_set": false
+          },
+          "UA_char_group": {
+            "container": "GroupedComponentProperties",
+            "is_set": false
+          },
+          "kA_char_group": {
+            "container": "GroupedComponentProperties",
+            "is_set": false
+          }
+        }
+      }
+    }
+  }
+}

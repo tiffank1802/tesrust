@@ -1,0 +1,820 @@
+{
+  "reference": "tespy-0.11.4",
+  "generator": "tools/gen_reference.py",
+  "name": "vc_design",
+  "description": "Vapour-compression refrigeration cycle, design point.",
+  "status": 0,
+  "network": {
+    "connections": {
+      "c1": {
+        "label": "c1",
+        "m": 0.05,
+        "p": 1200000.0,
+        "h": 439893.5626651796,
+        "T": 335.0486957219385,
+        "v": 0.0009309705384341806,
+        "x": 1.0,
+        "vol": 0.018619410768683613,
+        "s": 1763.3104069030105,
+        "fluid": {
+          "R134a": 1.0
+        },
+        "mixing_rule": "ideal-cond",
+        "specifications": {
+          "p": {
+            "val": 12.0,
+            "val_SI": 1200000.0
+          }
+        }
+      },
+      "c2": {
+        "label": "c2",
+        "m": 0.05,
+        "p": 1176000.0,
+        "h": 406164.1019465283,
+        "T": 318.6813335128755,
+        "v": 0.0007740900461698276,
+        "x": 0.90083140996818,
+        "vol": 0.01548180092339655,
+        "s": 1660.1815004635066,
+        "fluid": {
+          "R134a": 1.0
+        },
+        "mixing_rule": "ideal-cond",
+        "specifications": {}
+      },
+      "c3": {
+        "label": "c3",
+        "m": 0.05,
+        "p": 352800.0,
+        "h": 406164.1019465283,
+        "T": 283.3421661056084,
+        "v": 0.0029689638171253065,
+        "x": 1.0,
+        "vol": 0.05937927634250612,
+        "s": 1740.4442422760917,
+        "fluid": {
+          "R134a": 1.0
+        },
+        "mixing_rule": "ideal-cond",
+        "specifications": {}
+      },
+      "c4": {
+        "label": "c4",
+        "m": 0.05,
+        "p": 342216.0,
+        "h": 406264.1019465283,
+        "T": 283.15000000004505,
+        "v": 0.003068235942861839,
+        "x": 1.0,
+        "vol": 0.06136471885723677,
+        "s": 1743.052829810004,
+        "fluid": {
+          "R134a": 1.0
+        },
+        "mixing_rule": "ideal-cond",
+        "specifications": {
+          "m": {
+            "val": 0.05,
+            "val_SI": 0.05
+          },
+          "T": {
+            "val": 10.0,
+            "val_SI": 283.15000000004505
+          }
+        }
+      },
+      "cc": {
+        "label": "cc",
+        "m": 0.05,
+        "p": 342216.0,
+        "h": 406264.1019465283,
+        "T": 283.15000000004505,
+        "v": 0.003068235942861839,
+        "x": 1.0,
+        "vol": 0.06136471885723677,
+        "s": 1743.052829810004,
+        "fluid": {
+          "R134a": 1.0
+        },
+        "mixing_rule": "ideal-cond",
+        "specifications": {}
+      }
+    },
+    "components": {
+      "cycle": {
+        "label": "cycle",
+        "type": "CycleCloser",
+        "parameters": {
+          "mass_deviation": {
+            "container": "ComponentProperties",
+            "val_SI": 0.0,
+            "val": 0.0,
+            "is_set": false,
+            "is_var": false,
+            "unit": "kilogram / second"
+          },
+          "fluid_deviation": {
+            "container": "ComponentProperties",
+            "val_SI": 0.0,
+            "val": 0.0,
+            "is_set": false,
+            "is_var": false,
+            "unit": "dimensionless"
+          }
+        }
+      },
+      "compressor": {
+        "label": "compressor",
+        "type": "Compressor",
+        "parameters": {
+          "P": {
+            "container": "ComponentProperties",
+            "val_SI": 1681.4730359325652,
+            "val": 1681.4730359325652,
+            "is_set": false,
+            "is_var": false,
+            "unit": "watt"
+          },
+          "pr": {
+            "container": "ComponentProperties",
+            "val_SI": 3.5065572620800896,
+            "val": 3.5065572620800896,
+            "is_set": false,
+            "is_var": false,
+            "unit": "dimensionless"
+          },
+          "dp": {
+            "container": "ComponentProperties",
+            "val_SI": -857784.0,
+            "val": -8.57784,
+            "is_set": false,
+            "is_var": false,
+            "unit": "bar"
+          },
+          "eta_s": {
+            "container": "ComponentProperties",
+            "val_SI": 0.8000000000000004,
+            "val": 0.8,
+            "is_set": true,
+            "is_var": false,
+            "unit": "dimensionless"
+          },
+          "eta_s_char": {
+            "container": "ComponentCharacteristics",
+            "is_set": false
+          },
+          "igva": {
+            "container": "ComponentProperties",
+            "val_SI": null,
+            "val": null,
+            "is_set": false,
+            "is_var": false,
+            "unit": "degree"
+          }
+        }
+      },
+      "condenser": {
+        "label": "condenser",
+        "type": "SimpleHeatExchanger",
+        "parameters": {
+          "Q": {
+            "container": "ComponentProperties",
+            "val_SI": -1686.4730359325652,
+            "val": -1686.4730359325652,
+            "is_set": false,
+            "is_var": false,
+            "unit": "watt"
+          },
+          "pr": {
+            "container": "ComponentProperties",
+            "val_SI": 0.98,
+            "val": 0.98,
+            "is_set": true,
+            "is_var": false,
+            "unit": "dimensionless"
+          },
+          "dp": {
+            "container": "ComponentProperties",
+            "val_SI": 24000.0,
+            "val": 0.24000000000000002,
+            "is_set": false,
+            "is_var": false,
+            "unit": "bar"
+          },
+          "zeta_d4": {
+            "container": "ComponentProperties",
+            "val_SI": 694610231.9324816,
+            "val": 694610231.9324816,
+            "is_set": false,
+            "is_var": false,
+            "unit": "dimensionless"
+          },
+          "zeta": {
+            "container": "ComponentProperties",
+            "val_SI": 694610231.9324816,
+            "val": 694610231.9324816,
+            "is_set": false,
+            "is_var": false,
+            "unit": "dimensionless"
+          },
+          "D": {
+            "container": "ComponentProperties",
+            "val_SI": null,
+            "val": null,
+            "is_set": false,
+            "is_var": false,
+            "unit": "meter"
+          },
+          "L": {
+            "container": "ComponentProperties",
+            "val_SI": null,
+            "val": null,
+            "is_set": false,
+            "is_var": false,
+            "unit": "meter"
+          },
+          "ks": {
+            "container": "ComponentProperties",
+            "val_SI": null,
+            "val": null,
+            "is_set": false,
+            "is_var": false,
+            "unit": "meter"
+          },
+          "ks_HW": {
+            "container": "ComponentProperties",
+            "val_SI": null,
+            "val": null,
+            "is_set": false,
+            "is_var": false,
+            "unit": "dimensionless"
+          },
+          "UA": {
+            "container": "ComponentProperties",
+            "val_SI": null,
+            "val": null,
+            "is_set": false,
+            "is_var": false,
+            "unit": "watt / kelvin"
+          },
+          "kA": {
+            "container": "ComponentProperties",
+            "val_SI": null,
+            "val": null,
+            "is_set": false,
+            "is_var": false,
+            "unit": "watt / kelvin"
+          },
+          "lmtd": {
+            "container": "ComponentProperties",
+            "val_SI": null,
+            "val": null,
+            "is_set": false,
+            "is_var": false,
+            "unit": "delta_degree_Celsius"
+          },
+          "UA_char": {
+            "container": "ComponentCharacteristics",
+            "is_set": false
+          },
+          "kA_char": {
+            "container": "ComponentCharacteristics",
+            "is_set": false
+          },
+          "Tamb": {
+            "container": "ComponentProperties",
+            "val_SI": null,
+            "val": null,
+            "is_set": false,
+            "is_var": false,
+            "unit": "degree_Celsius"
+          },
+          "dissipative": {
+            "container": "SimpleDataContainer",
+            "val": null,
+            "is_set": false
+          },
+          "darcy_group": {
+            "container": "GroupedComponentProperties",
+            "is_set": false
+          },
+          "hw_group": {
+            "container": "GroupedComponentProperties",
+            "is_set": false
+          },
+          "UA_group": {
+            "container": "GroupedComponentProperties",
+            "is_set": false
+          },
+          "kA_group": {
+            "container": "GroupedComponentProperties",
+            "is_set": false
+          },
+          "UA_char_group": {
+            "container": "GroupedComponentProperties",
+            "is_set": false
+          },
+          "kA_char_group": {
+            "container": "GroupedComponentProperties",
+            "is_set": false
+          }
+        }
+      },
+      "valve": {
+        "label": "valve",
+        "type": "Valve",
+        "parameters": {
+          "pr": {
+            "container": "ComponentProperties",
+            "val_SI": 0.3,
+            "val": 0.3,
+            "is_set": true,
+            "is_var": false,
+            "unit": "dimensionless"
+          },
+          "dp": {
+            "container": "ComponentProperties",
+            "val_SI": 823200.0,
+            "val": 8.232000000000001,
+            "is_set": false,
+            "is_var": false,
+            "unit": "bar"
+          },
+          "zeta_d4": {
+            "container": "ComponentProperties",
+            "val_SI": 10852980800.848473,
+            "val": 10852980800.848473,
+            "is_set": false,
+            "is_var": false,
+            "unit": "dimensionless"
+          },
+          "zeta": {
+            "container": "ComponentProperties",
+            "val_SI": 10852980800.848473,
+            "val": 10852980800.848473,
+            "is_set": false,
+            "is_var": false,
+            "unit": "dimensionless"
+          },
+          "dp_char": {
+            "container": "ComponentCharacteristics",
+            "is_set": false
+          },
+          "Kv": {
+            "container": "ComponentProperties",
+            "val_SI": null,
+            "val": null,
+            "is_set": false,
+            "is_var": false,
+            "unit": "dimensionless"
+          },
+          "Kv_char": {
+            "container": "ComponentCharacteristics",
+            "is_set": false
+          },
+          "opening": {
+            "container": "ComponentProperties",
+            "val_SI": null,
+            "val": null,
+            "is_set": false,
+            "is_var": false,
+            "unit": "dimensionless"
+          },
+          "Kv_char_group": {
+            "container": "GroupedComponentProperties",
+            "is_set": false
+          },
+          "Kv_analytical": {
+            "container": "SimpleDataContainer",
+            "val": null,
+            "is_set": false
+          },
+          "Kv_char_analytical_group": {
+            "container": "GroupedComponentProperties",
+            "is_set": false
+          }
+        }
+      },
+      "evaporator": {
+        "label": "evaporator",
+        "type": "SimpleHeatExchanger",
+        "parameters": {
+          "Q": {
+            "container": "ComponentProperties",
+            "val_SI": 5.0,
+            "val": 5.0,
+            "is_set": true,
+            "is_var": false,
+            "unit": "watt"
+          },
+          "pr": {
+            "container": "ComponentProperties",
+            "val_SI": 0.97,
+            "val": 0.97,
+            "is_set": true,
+            "is_var": false,
+            "unit": "dimensionless"
+          },
+          "dp": {
+            "container": "ComponentProperties",
+            "val_SI": 10584.0,
+            "val": 0.10584,
+            "is_set": false,
+            "is_var": false,
+            "unit": "bar"
+          },
+          "zeta_d4": {
+            "container": "ComponentProperties",
+            "val_SI": 86513530.38991721,
+            "val": 86513530.38991721,
+            "is_set": false,
+            "is_var": false,
+            "unit": "dimensionless"
+          },
+          "zeta": {
+            "container": "ComponentProperties",
+            "val_SI": 86513530.38991721,
+            "val": 86513530.38991721,
+            "is_set": false,
+            "is_var": false,
+            "unit": "dimensionless"
+          },
+          "D": {
+            "container": "ComponentProperties",
+            "val_SI": null,
+            "val": null,
+            "is_set": false,
+            "is_var": false,
+            "unit": "meter"
+          },
+          "L": {
+            "container": "ComponentProperties",
+            "val_SI": null,
+            "val": null,
+            "is_set": false,
+            "is_var": false,
+            "unit": "meter"
+          },
+          "ks": {
+            "container": "ComponentProperties",
+            "val_SI": null,
+            "val": null,
+            "is_set": false,
+            "is_var": false,
+            "unit": "meter"
+          },
+          "ks_HW": {
+            "container": "ComponentProperties",
+            "val_SI": null,
+            "val": null,
+            "is_set": false,
+            "is_var": false,
+            "unit": "dimensionless"
+          },
+          "UA": {
+            "container": "ComponentProperties",
+            "val_SI": null,
+            "val": null,
+            "is_set": false,
+            "is_var": false,
+            "unit": "watt / kelvin"
+          },
+          "kA": {
+            "container": "ComponentProperties",
+            "val_SI": null,
+            "val": null,
+            "is_set": false,
+            "is_var": false,
+            "unit": "watt / kelvin"
+          },
+          "lmtd": {
+            "container": "ComponentProperties",
+            "val_SI": null,
+            "val": null,
+            "is_set": false,
+            "is_var": false,
+            "unit": "delta_degree_Celsius"
+          },
+          "UA_char": {
+            "container": "ComponentCharacteristics",
+            "is_set": false
+          },
+          "kA_char": {
+            "container": "ComponentCharacteristics",
+            "is_set": false
+          },
+          "Tamb": {
+            "container": "ComponentProperties",
+            "val_SI": null,
+            "val": null,
+            "is_set": false,
+            "is_var": false,
+            "unit": "degree_Celsius"
+          },
+          "dissipative": {
+            "container": "SimpleDataContainer",
+            "val": null,
+            "is_set": false
+          },
+          "darcy_group": {
+            "container": "GroupedComponentProperties",
+            "is_set": false
+          },
+          "hw_group": {
+            "container": "GroupedComponentProperties",
+            "is_set": false
+          },
+          "UA_group": {
+            "container": "GroupedComponentProperties",
+            "is_set": false
+          },
+          "kA_group": {
+            "container": "GroupedComponentProperties",
+            "is_set": false
+          },
+          "UA_char_group": {
+            "container": "GroupedComponentProperties",
+            "is_set": false
+          },
+          "kA_char_group": {
+            "container": "GroupedComponentProperties",
+            "is_set": false
+          }
+        }
+      }
+    }
+  },
+  "design_state": {
+    "meta": {
+      "kind": "state",
+      "format_version": 2,
+      "tespy_version": "0.11.4 - Rankine's Renaissance",
+      "tespy_commit": null,
+      "created": "2026-12-26T22:09:50+00:00",
+      "status": 0
+    },
+    "Connection": {
+      "Connection": {
+        "c1": {
+          "m": 0.05,
+          "m_unit": "kilogram / second",
+          "p": 12.0,
+          "p_unit": "bar",
+          "h": 439.8935626651796,
+          "h_unit": "kilojoule / kilogram",
+          "T": 61.89869572193851,
+          "T_unit": "degree_Celsius",
+          "v": 0.0009309705384341806,
+          "v_unit": "m3 / second",
+          "s": 1763.3104069030105,
+          "s_unit": "joule / kelvin / kilogram",
+          "vol": 0.018619410768683613,
+          "vol_unit": "m3 / kilogram",
+          "x": 1.0,
+          "x_unit": "dimensionless",
+          "td_dew": 15.584165667163234,
+          "td_dew_unit": "delta_degree_Celsius",
+          "td_bubble": -15.584165667163234,
+          "td_bubble_unit": "delta_degree_Celsius",
+          "T_dew": 46.314530054775275,
+          "T_dew_unit": "degree_Celsius",
+          "T_bubble": 46.314530054775275,
+          "T_bubble_unit": "degree_Celsius",
+          "R134a": 1.0,
+          "phase": "g",
+          "source": "compressor",
+          "source_id": "out1",
+          "target": "condenser",
+          "target_id": "in1"
+        },
+        "c2": {
+          "m": 0.05,
+          "m_unit": "kilogram / second",
+          "p": 11.760000000000002,
+          "p_unit": "bar",
+          "h": 406.1641019465283,
+          "h_unit": "kilojoule / kilogram",
+          "T": 45.531333512875506,
+          "T_unit": "degree_Celsius",
+          "v": 0.0007740900461698276,
+          "v_unit": "m3 / second",
+          "s": 1660.1815004635066,
+          "s_unit": "joule / kelvin / kilogram",
+          "vol": 0.01548180092339655,
+          "vol_unit": "m3 / kilogram",
+          "x": 0.90083140996818,
+          "x_unit": "dimensionless",
+          "td_dew": 0.0,
+          "td_dew_unit": "delta_degree_Celsius",
+          "td_bubble": 0.0,
+          "td_bubble_unit": "delta_degree_Celsius",
+          "T_dew": 45.531333512875506,
+          "T_dew_unit": "degree_Celsius",
+          "T_bubble": 45.531333512875506,
+          "T_bubble_unit": "degree_Celsius",
+          "R134a": 1.0,
+          "phase": "tp",
+          "source": "condenser",
+          "source_id": "out1",
+          "target": "valve",
+          "target_id": "in1"
+        },
+        "c3": {
+          "m": 0.05,
+          "m_unit": "kilogram / second",
+          "p": 3.5280000000000005,
+          "p_unit": "bar",
+          "h": 406.1641019465283,
+          "h_unit": "kilojoule / kilogram",
+          "T": 10.192166105608408,
+          "T_unit": "degree_Celsius",
+          "v": 0.0029689638171253065,
+          "v_unit": "m3 / second",
+          "s": 1740.4442422760917,
+          "s_unit": "joule / kelvin / kilogram",
+          "vol": 0.05937927634250612,
+          "vol_unit": "m3 / kilogram",
+          "x": 1.0,
+          "x_unit": "dimensionless",
+          "td_dew": 4.934642164842103,
+          "td_dew_unit": "delta_degree_Celsius",
+          "td_bubble": -4.934642164842103,
+          "td_bubble_unit": "delta_degree_Celsius",
+          "T_dew": 5.257523940766305,
+          "T_dew_unit": "degree_Celsius",
+          "T_bubble": 5.257523940766305,
+          "T_bubble_unit": "degree_Celsius",
+          "R134a": 1.0,
+          "phase": "g",
+          "source": "valve",
+          "source_id": "out1",
+          "target": "evaporator",
+          "target_id": "in1"
+        },
+        "c4": {
+          "m": 0.05,
+          "m_unit": "kilogram / second",
+          "p": 3.4221600000000003,
+          "p_unit": "bar",
+          "h": 406.2641019465283,
+          "h_unit": "kilojoule / kilogram",
+          "T": 10.0,
+          "T_unit": "degree_Celsius",
+          "v": 0.003068235942861839,
+          "v_unit": "m3 / second",
+          "s": 1743.052829810004,
+          "s_unit": "joule / kelvin / kilogram",
+          "vol": 0.06136471885723677,
+          "vol_unit": "m3 / kilogram",
+          "x": 1.0,
+          "x_unit": "dimensionless",
+          "td_dew": 5.617276041654918,
+          "td_dew_unit": "delta_degree_Celsius",
+          "td_bubble": -5.617276041654918,
+          "td_bubble_unit": "delta_degree_Celsius",
+          "T_dew": 4.382723958390159,
+          "T_dew_unit": "degree_Celsius",
+          "T_bubble": 4.382723958390159,
+          "T_bubble_unit": "degree_Celsius",
+          "R134a": 1.0,
+          "phase": "g",
+          "source": "evaporator",
+          "source_id": "out1",
+          "target": "cycle",
+          "target_id": "in1"
+        },
+        "cc": {
+          "m": 0.05,
+          "m_unit": "kilogram / second",
+          "p": 3.4221600000000003,
+          "p_unit": "bar",
+          "h": 406.2641019465283,
+          "h_unit": "kilojoule / kilogram",
+          "T": 10.000000000045077,
+          "T_unit": "degree_Celsius",
+          "v": 0.003068235942861839,
+          "v_unit": "m3 / second",
+          "s": 1743.052829810004,
+          "s_unit": "joule / kelvin / kilogram",
+          "vol": 0.06136471885723677,
+          "vol_unit": "m3 / kilogram",
+          "x": 1.0,
+          "x_unit": "dimensionless",
+          "td_dew": 5.617276041654918,
+          "td_dew_unit": "delta_degree_Celsius",
+          "td_bubble": -5.617276041654918,
+          "td_bubble_unit": "delta_degree_Celsius",
+          "T_dew": 4.382723958390159,
+          "T_dew_unit": "degree_Celsius",
+          "T_bubble": 4.382723958390159,
+          "T_bubble_unit": "degree_Celsius",
+          "R134a": 1.0,
+          "phase": "g",
+          "source": "cycle",
+          "source_id": "out1",
+          "target": "compressor",
+          "target_id": "in1"
+        }
+      }
+    },
+    "Component": {
+      "Compressor": {
+        "compressor": {
+          "P": 1681.4730359325652,
+          "P_unit": "watt",
+          "pr": 3.5065572620800896,
+          "pr_unit": "dimensionless",
+          "dp": -8.57784,
+          "dp_unit": "bar",
+          "eta_s": 0.8,
+          "eta_s_unit": "dimensionless",
+          "igva": null,
+          "igva_unit": "degree"
+        }
+      },
+      "SimpleHeatExchanger": {
+        "condenser": {
+          "Q": -1686.4730359325652,
+          "Q_unit": "watt",
+          "pr": 0.98,
+          "pr_unit": "dimensionless",
+          "dp": 0.24000000000000002,
+          "dp_unit": "bar",
+          "zeta_d4": 694610231.9324816,
+          "zeta_d4_unit": "dimensionless",
+          "zeta": 694610231.9324816,
+          "zeta_unit": "dimensionless",
+          "D": null,
+          "D_unit": "meter",
+          "L": null,
+          "L_unit": "meter",
+          "ks": null,
+          "ks_unit": "meter",
+          "ks_HW": null,
+          "ks_HW_unit": "dimensionless",
+          "UA": null,
+          "UA_unit": "watt / kelvin",
+          "kA": null,
+          "kA_unit": "watt / kelvin",
+          "lmtd": null,
+          "lmtd_unit": "delta_degree_Celsius",
+          "Tamb": null,
+          "Tamb_unit": "degree_Celsius"
+        },
+        "evaporator": {
+          "Q": 5.0,
+          "Q_unit": "watt",
+          "pr": 0.97,
+          "pr_unit": "dimensionless",
+          "dp": 0.10584,
+          "dp_unit": "bar",
+          "zeta_d4": 86513530.38991721,
+          "zeta_d4_unit": "dimensionless",
+          "zeta": 86513530.38991721,
+          "zeta_unit": "dimensionless",
+          "D": null,
+          "D_unit": "meter",
+          "L": null,
+          "L_unit": "meter",
+          "ks": null,
+          "ks_unit": "meter",
+          "ks_HW": null,
+          "ks_HW_unit": "dimensionless",
+          "UA": null,
+          "UA_unit": "watt / kelvin",
+          "kA": null,
+          "kA_unit": "watt / kelvin",
+          "lmtd": null,
+          "lmtd_unit": "delta_degree_Celsius",
+          "Tamb": null,
+          "Tamb_unit": "degree_Celsius"
+        }
+      },
+      "CycleCloser": {
+        "cycle": {
+          "mass_deviation": 0.0,
+          "mass_deviation_unit": "kilogram / second",
+          "fluid_deviation": 0.0,
+          "fluid_deviation_unit": "dimensionless"
+        }
+      },
+      "Valve": {
+        "valve": {
+          "pr": 0.3,
+          "pr_unit": "dimensionless",
+          "dp": 8.232000000000001,
+          "dp_unit": "bar",
+          "zeta_d4": 10852980800.848473,
+          "zeta_d4_unit": "dimensionless",
+          "zeta": 10852980800.848473,
+          "zeta_unit": "dimensionless",
+          "Kv": null,
+          "Kv_unit": "dimensionless",
+          "opening": null,
+          "opening_unit": "dimensionless"
+        }
+      }
+    }
+  }
+}

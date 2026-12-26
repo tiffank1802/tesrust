@@ -1,0 +1,44 @@
+{
+  "reference": "tespy-0.11.4",
+  "generator": "tools/gen_reference.py",
+  "name": "equation_valve",
+  "description": "Valve: enthalpy equality and pressure-ratio structure at a perturbed state.",
+  "type": "equation_unit",
+  "component": {
+    "label": "valve",
+    "type": "Valve"
+  },
+  "connections": [
+    {
+      "label": "inc",
+      "m": 1.0,
+      "p": 1000000.0,
+      "h": 430884.48630366835,
+      "fluid": {
+        "R134a": 1.0
+      }
+    },
+    {
+      "label": "outg",
+      "m": 1.0,
+      "p": 300000.0,
+      "h": 431884.48630366835,
+      "fluid": {
+        "R134a": 1.0
+      }
+    }
+  ],
+  "equations": {
+    "zeta_d4": {
+      "error": "'Component valve has no attribute None.'"
+    },
+    "dp_char": 699999.0,
+    "Kv": null,
+    "Kv_char_group": {
+      "error": "CharLine cannot be evaluated at nan."
+    },
+    "Kv_char_analytical_group": {
+      "error": "'float' object is not subscriptable"
+    }
+  }
+}

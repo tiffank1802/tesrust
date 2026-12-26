@@ -1,0 +1,159 @@
+//! The [`FluidBackend`] trait and the property bundle types.
+//!
+//! The trait mirrors the abstraction described in `ARCHITECTURE.md` §7.1. It
+//! is object-safe (`Send + Sync`) so a backend can be stored behind a trait
+//! pointer; the CoolProp backend will additionally be behind a feature flag.
+
+use super::properties::MixingRule;
+use crate::error::Result;
+
+/// The thermodynamic phase of a state, as reported by the fluid backend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    /// Superheated gas / vapor.
+    Gas,
+    /// Two-phase liquid–vapor mixture.
+    TwoPhase,
+    /// Compressed liquid.
+    Liquid,
+    /// Unknown or unclassified.
+    Unknown,
+}
+
+/// A bundle of derived properties computed from `(p, h, fluid)` in a single
+/// backend call, so callers avoid repeated lookups.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PropertyBundle {
+    /// Temperature, K.
+    pub t: f64,
+    /// Specific entropy, J/(kg·K).
+    pub s: f64,
+    /// Specific volume, m³/kg.
+    pub v: f64,
+    /// Phase classification.
+    pub phase: Phase,
+}
+
+/// A backend providing thermodynamic property lookups.
+///
+/// All SI values are in base units. Implementations must be deterministic and
+/// thread-safe.
+pub trait FluidBackend: Send + Sync {
+    /// Backend name, e.g. `"mock"` or `"coolprop"`.
+    fn name(&self) -> &str;
+
+    /// Molar mass of a fluid, g/mol.
+    fn molar_mass(&self, fluid: &str) -> f64;
+
+    // ---- limits ---------------------------------------------------------
+
+    /// Minimum valid temperature, K.
+    fn t_min(&self, fluid: &str) -> f64;
+    /// Maximum valid temperature, K.
+    fn t_max(&self, fluid: &str) -> f64;
+    /// Minimum valid pressure, Pa.
+    fn p_min(&self, fluid: &str) -> f64;
+    /// Maximum valid pressure, Pa.
+    fn p_max(&self, fluid: &str) -> f64;
+    /// Critical pressure, Pa.
+    fn p_crit(&self, fluid: &str) -> f64;
+    /// Critical temperature, K.
+    fn t_crit(&self, fluid: &str) -> f64;
+
+    // ---- single-fluid properties ---------------------------------------
+
+    /// Invert `(p, h)` to temperature, entropy, volume and phase.
+    fn t_ph(&self, fluid: &str, p: f64, h: f64) -> Result<PropertyBundle>;
+    /// Enthalpy from pressure and temperature.
+    fn h_pt(&self, fluid: &str, p: f64, t: f64) -> Result<f64>;
+    /// Enthalpy from pressure and vapor fraction (quality).
+    fn h_pq(&self, fluid: &str, p: f64, q: f64) -> Result<f64>;
+    /// Entropy from pressure and enthalpy.
+    fn s_ph(&self, fluid: &str, p: f64, h: f64) -> Result<f64>;
+    /// Dynamic viscosity from pressure and enthalpy.
+    fn viscosity_ph(&self, fluid: &str, p: f64, h: f64) -> Result<f64>;
+    /// Phase classification from pressure and enthalpy.
+    fn phase_ph(&self, fluid: &str, p: f64, h: f64) -> Result<Phase>;
+
+    // ---- saturation -----------------------------------------------------
+
+    /// Dew temperature at pressure `p`, K.
+    fn t_dew(&self, fluid: &str, p: f64) -> Result<f64>;
+    /// Bubble temperature at pressure `p`, K.
+    fn t_bubble(&self, fluid: &str, p: f64) -> Result<f64>;
+
+    // ---- mixtures -------------------------------------------------------
+
+    /// Mixture enthalpy from composition, pressure and temperature.
+    fn h_mix_pt(
+        &self,
+        fluids: &[&str],
+        x: &[f64],
+        p: f64,
+        t: f64,
+        rule: MixingRule,
+    ) -> Result<f64>;
+    /// Mixture temperature from composition, pressure and enthalpy.
+    fn t_mix_ph(
+        &self,
+        fluids: &[&str],
+        x: &[f64],
+        p: f64,
+        h: f64,
+        rule: MixingRule,
+    ) -> Result<f64>;
+    /// Mixture entropy from composition, pressure and enthalpy.
+    fn s_mix_ph(
+        &self,
+        fluids: &[&str],
+        x: &[f64],
+        p: f64,
+        h: f64,
+        rule: MixingRule,
+    ) -> Result<f64>;
+    /// Mixture specific volume from composition, pressure and enthalpy.
+    fn v_mix_ph(
+        &self,
+        fluids: &[&str],
+        x: &[f64],
+        p: f64,
+        h: f64,
+        rule: MixingRule,
+    ) -> Result<f64>;
+    /// Mixture phase from composition, pressure and enthalpy.
+    fn phase_mix_ph(
+        &self,
+        fluids: &[&str],
+        x: &[f64],
+        p: f64,
+        h: f64,
+        rule: MixingRule,
+    ) -> Result<Phase>;
+    /// Mixture dew temperature from composition and pressure.
+    fn t_dew_mix(&self, fluids: &[&str], x: &[f64], p: f64, rule: MixingRule) -> Result<f64>;
+    /// Mixture bubble temperature from composition and pressure.
+    fn t_bubble_mix(
+        &self,
+        fluids: &[&str],
+        x: &[f64],
+        p: f64,
+        rule: MixingRule,
+    ) -> Result<f64>;
+
+    // ---- isentropic expansion/compression -------------------------------
+
+    /// Outlet enthalpy of an isentropic expansion/compression from inlet
+    /// `(p_in, h_in)` to outlet pressure `p_out`.
+    ///
+    /// Returns `h_out_s`: the enthalpy at `p_out` for the same entropy as the
+    /// inlet state. Used by the isentropic-efficiency equations of
+    /// turbomachinery.
+    fn isentropic(
+        &self,
+        fluid: &str,
+        p_in: f64,
+        h_in: f64,
+        p_out: f64,
+        rule: MixingRule,
+    ) -> Result<f64>;
+}

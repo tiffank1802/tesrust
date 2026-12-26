@@ -1,0 +1,18 @@
+//! Network components.
+//!
+//! A [`Component`] has ports (fluid inlets/outlets, power/heat connectors)
+//! and contributes equations to the network. Each component stores handles to
+//! its port connections; the solver asks the component for its equation set
+//! (residual, dependents, derivatives) via the [`Component`] trait.
+//!
+//! Composition over inheritance (DIRECTIVES.md §2): every component embeds a
+//! [`ComponentBase`] carrying the common parameter/port bookkeeping, and the
+//! finite [`Component`] trait supplies the equation methods.
+
+mod base;
+mod basics;
+mod pump;
+
+pub use base::{Component, ComponentBase, CompId, EquationKey};
+pub use basics::{Sink, Source};
+pub use pump::Pump;

@@ -1,0 +1,10 @@
+[target.x86_64-unknown-linux-gnu]
+# The rustc-bin PyPI toolchain ships rustc/cargo without the self-contained
+# linker (rust-lld). Use the system cc/gcc as the linker driver and tell
+# rustc not to request the missing self-contained linker.
+linker = "cc"
+rustflags = ["-C", "link-self-contained=no", "-C", "link-arg=-fuse-ld=bfd"]
+
+[build]
+# Keep build artifacts inside the workspace (they are not committed).
+target-dir = "target"
