@@ -68,6 +68,26 @@ pub trait FluidBackend: Send + Sync {
     fn h_pt(&self, fluid: &str, p: f64, t: f64) -> Result<f64>;
     /// Enthalpy from pressure and vapor fraction (quality).
     fn h_pq(&self, fluid: &str, p: f64, q: f64) -> Result<f64>;
+    /// Enthalpy from pressure and specific volume (`(p, v)` → `h`).
+    ///
+    /// Inverts the specific-volume relation by bisection over `h`, using
+    /// [`FluidBackend::t_ph`] to compute `v(p, h)`. Backends may override with
+    /// a direct analytic inversion.
+    fn h_from_v_p(&self, fluid: &str, p: f64, v_target: f64) -> Result<f64> {
+        // Bisect h over a wide range to find where v(p, h) == v_target.
+        let mut lo = -1e9;
+        let mut hi = 1e9;
+        for _ in 0..100 {
+            let mid = 0.5 * (lo + hi);
+            let bundle = self.t_ph(fluid, p, mid)?;
+            if bundle.v < v_target {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        Ok(0.5 * (lo + hi))
+    }
     /// Entropy from pressure and enthalpy.
     fn s_ph(&self, fluid: &str, p: f64, h: f64) -> Result<f64>;
     /// Dynamic viscosity from pressure and enthalpy.

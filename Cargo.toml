@@ -8,4 +8,9 @@ rust-version = "1.75"
 
 [dependencies]
 
+[features]
+# Enable the CoolProp FFI backend (requires the CoolProp shared library at
+# link time). The default build is dependency-free and uses MockFluidBackend.
+coolprop = []
+
 [dev-dependencies]

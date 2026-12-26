@@ -10,7 +10,7 @@
 //! - energy balance: `Q - m_in * (h_out - h_in) = 0`
 //! - pressure ratio (when set): `p_out - pr * p_in = 0`
 
-use super::base::{Component, ComponentBase, CompId, EquationKey};
+use super::base::{Component, ComponentBase, CompId, CompVar, EquationKey};
 use crate::connections::Connection;
 use crate::data::SimpleDataContainer;
 use crate::fluid::FluidBackend;
@@ -56,6 +56,7 @@ impl SimpleHeatExchanger {
     /// Set the heat transfer rate.
     pub fn set_q(&mut self, q: f64) {
         self.q = q;
+        self.base.heat = Some(q);
         self.base.params.set(
             "Q",
             SimpleDataContainer::with_value(q, q, None),
@@ -78,6 +79,10 @@ impl Component for SimpleHeatExchanger {
     }
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+
+    fn comp_vars(&self) -> Vec<CompVar> {
+        vec![CompVar::Heat]
     }
 
     fn equation_keys(&self) -> Vec<EquationKey> {
@@ -123,7 +128,7 @@ impl Component for SimpleHeatExchanger {
             }
             EquationKey::EnergyBalance => {
                 // Q - m_in * (h_out - h_in) = 0
-                Some(self.q - m_in * (h_out - h_in))
+                Some(self.comp_var_value(CompVar::Heat) - m_in * (h_out - h_in))
             }
             EquationKey::PressureRatio => {
                 let pr = self.pr?;

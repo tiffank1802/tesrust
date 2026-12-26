@@ -1,0 +1,548 @@
+//! CoolProp FFI backend.
+//!
+//! A [`FluidBackend`] implementation that calls into the CoolProp shared
+//! library via its C API (`CoolProp/CoolPropLib.h`). It is compiled only when
+//! the `coolprop` Cargo feature is enabled, so the default build stays
+//! dependency-free (DIRECTIVES.md §3). Linking requires the CoolProp shared
+//! library (`libCoolProp.so` / `CoolProp.dll`) to be present at link time; the
+//! crate does not bundle it.
+//!
+//! Two entry points are used:
+//! - [`PropsSI`]: the one-shot property solver for single-fluid (and
+//!   simple-mixture) lookups. All values are SI.
+//! - The `AbstractState` handle API ([`AbstractState_factory`] et al.) for
+//!   mixtures, where the composition must be set explicitly and several
+//! outputs are read in one update call.
+//!
+//! Mass-specific quantities (enthalpy `J/kg`, entropy `J/(kg·K)`, specific
+//! volume `m³/kg`) are converted from CoolProp's molar-basis outputs using
+//! the fluid's molar mass.
+
+use std::ffi::{CStr, CString};
+use std::os::raw::{c_char, c_int, c_long};
+
+use super::backend::{FluidBackend, Phase, PropertyBundle};
+use super::properties::MixingRule;
+use crate::error::{Result, TESPyError};
+
+// ---------------------------------------------------------------------------
+// CoolProp C API declarations (CoolProp/CoolPropLib.h).
+// ---------------------------------------------------------------------------
+#[link(name = "CoolProp")]
+extern "C" {
+    /// One-shot property solver: returns `Output` given two inputs.
+    fn PropsSI(
+        output: *const c_char,
+        name1: *const c_char,
+        prop1: f64,
+        name2: *const c_char,
+        prop2: f64,
+        fluid: *const c_char,
+    ) -> f64;
+
+    /// Create an AbstractState handle for a (possibly mixed) fluid.
+    fn AbstractState_factory(
+        backend: *const c_char,
+        fluids: *const c_char,
+        errcode: *mut c_long,
+        message_buffer: *mut c_char,
+        buffer_length: c_long,
+    ) -> c_long;
+
+    /// Release an AbstractState handle.
+    fn AbstractState_free(
+        handle: c_long,
+        errcode: *mut c_long,
+        message_buffer: *mut c_char,
+        buffer_length: c_long,
+    );
+
+    /// Set the mass fractions of a mixture on an AbstractState handle.
+    fn AbstractState_set_mass_fractions(
+        handle: c_long,
+        fractions: *const f64,
+        n: c_long,
+        errcode: *mut c_long,
+        message_buffer: *mut c_char,
+        buffer_length: c_long,
+    );
+
+    /// Update an AbstractState from an input pair (single value).
+    /// Declared for completeness; the combined `update_and_common_out` is
+    /// used instead.
+    #[allow(dead_code)]
+    fn AbstractState_update(
+        handle: c_long,
+        input_pair: c_long,
+        value1: f64,
+        value2: f64,
+        errcode: *mut c_long,
+        message_buffer: *mut c_char,
+        buffer_length: c_long,
+    );
+
+    /// Update an AbstractState and return the common outputs
+    /// (T, p, rhomolar, hmolar, smolar) in one call.
+    fn AbstractState_update_and_common_out(
+        handle: c_long,
+        input_pair: c_long,
+        value1: *const f64,
+        value2: *const f64,
+        length: c_long,
+        t: *mut f64,
+        p: *mut f64,
+        rhomolar: *mut f64,
+        hmolar: *mut f64,
+        smolar: *mut f64,
+        errcode: *mut c_long,
+        message_buffer: *mut c_char,
+        buffer_length: c_long,
+    );
+
+    /// Resolve an input-pair name (e.g. `"PH"`) to its integer index.
+    fn get_input_pair_index(pair: *const c_char) -> c_long;
+
+    /// Read a fluid parameter string (e.g. `"Tmin"`, `"M"`).
+    fn get_fluid_param_string(
+        fluid: *const c_char,
+        param: *const c_char,
+        output: *mut c_char,
+        n: c_int,
+    ) -> c_long;
+}
+
+/// The CoolProp-backed fluid backend.
+pub struct CoolPropBackend {
+    /// Cache of AbstractState handles keyed by the fluid string, to avoid
+    /// recreating handles for every property call. Interior mutability lets
+    /// the `&self` trait methods cache lazily (FluidBackend is `Send + Sync`).
+    handles: std::sync::Mutex<std::collections::HashMap<String, c_long>>,
+    /// Cached molar masses (kg/mol) keyed by fluid name.
+    molar_masses: std::sync::Mutex<std::collections::HashMap<String, f64>>,
+}
+
+impl CoolPropBackend {
+    /// Create a new CoolProp backend.
+    pub fn new() -> Self {
+        CoolPropBackend {
+            handles: std::sync::Mutex::new(std::collections::HashMap::new()),
+            molar_masses: std::sync::Mutex::new(std::collections::HashMap::new()),
+        }
+    }
+
+    /// Get (or create) an AbstractState handle for a fluid string.
+    fn handle(        &self, fluids: &str) -> Result<c_long> {
+        if let Some(&h) = self.handles.lock().unwrap().get(fluids) {
+            return Ok(h);
+        }
+        let fluids_c = CString::new(fluids).map_err(|_| {
+            TESPyError::Network(format!("fluid string contains NUL: {fluids}"))
+        })?;
+        let backend_c = CString::new("HEOS").unwrap();
+        let mut errcode: c_long = 0;
+        let mut msg = [0 as c_char; 512];
+        let h = unsafe {
+            AbstractState_factory(
+                backend_c.as_ptr(),
+                fluids_c.as_ptr(),
+                &mut errcode,
+                msg.as_mut_ptr(),
+                512,
+            )
+        };
+        if h <= 0 || errcode != 0 {
+            return Err(TESPyError::Network(format!(
+                "CoolProp AbstractState_factory failed for '{fluids}' (errcode {errcode})"
+            )));
+        }
+        self.handles.lock().unwrap().insert(fluids.to_string(), h);
+        Ok(h)
+    }
+
+    /// Resolve an input-pair name to its CoolProp index.
+    fn input_pair(pair: &str) -> Result<c_long> {
+        let c = CString::new(pair).map_err(|_| TESPyError::Network("bad input pair".into()))?;
+        let idx = unsafe { get_input_pair_index(c.as_ptr()) };
+        if idx < 0 {
+            return Err(TESPyError::Network(format!("unknown input pair {pair}")));
+        }
+        Ok(idx)
+    }
+
+    /// Molar mass (kg/mol) of a single fluid, via `PropsSI('M', ...)`.
+    fn molar_mass_kgmol(        &self, fluid: &str) -> Result<f64> {
+        if let Some(&m) = self.molar_masses.lock().unwrap().get(fluid) {
+            return Ok(m);
+        }
+        // Use a reference state in the fluid's valid range to read molar mass.
+        let m = self.props_si("M", "T", 298.15, "P", 101325.0, fluid)?;
+        self.molar_masses.lock().unwrap().insert(fluid.to_string(), m);
+        Ok(m)
+    }
+
+    /// One-shot `PropsSI` call with C-string handling.
+    fn props_si(
+        &self,
+        output: &str,
+        name1: &str,
+        prop1: f64,
+        name2: &str,
+        prop2: f64,
+        fluid: &str,
+    ) -> Result<f64> {
+        let o = CString::new(output).map_err(|_| TESPyError::Network("bad output".into()))?;
+        let n1 = CString::new(name1).map_err(|_| TESPyError::Network("bad name1".into()))?;
+        let n2 = CString::new(name2).map_err(|_| TESPyError::Network("bad name2".into()))?;
+        let f = CString::new(fluid).map_err(|_| TESPyError::Network("bad fluid".into()))?;
+        let v = unsafe { PropsSI(o.as_ptr(), n1.as_ptr(), prop1, n2.as_ptr(), prop2, f.as_ptr()) };
+        if v.is_nan() || v.is_infinite() {
+            return Err(TESPyError::Network(format!(
+                "PropsSI({output},{name1},{prop1},{name2},{prop2},{fluid}) returned {v}"
+            )));
+        }
+        Ok(v)
+    }
+
+    /// Update a (mixed) AbstractState and read the common outputs, converting
+    /// from molar to mass basis.
+    fn update_common(
+        &self,
+        fluids: &[&str],
+        fractions: &[f64],
+        input_pair: &str,
+        v1: f64,
+        v2: f64,
+    ) -> Result<(f64, f64, f64, f64, f64, f64)> {
+        let fluid_str = fluids.join(",");
+        let handle = self.handle(&fluid_str)?;
+
+        // Set mass fractions for mixtures (single fluid: skip).
+        if fluids.len() > 1 {
+            let mut errcode: c_long = 0;
+            let mut msg = [0 as c_char; 512];
+            unsafe {
+                AbstractState_set_mass_fractions(
+                    handle,
+                    fractions.as_ptr(),
+                    fractions.len() as c_long,
+                    &mut errcode,
+                    msg.as_mut_ptr(),
+                    512,
+                );
+            }
+            if errcode != 0 {
+                return Err(TESPyError::Network(format!(
+                    "CoolProp set_mass_fractions failed (errcode {errcode})"
+                )));
+            }
+        }
+
+        let pair = Self::input_pair(input_pair)?;
+        let v1v = v1;
+        let v2v = v2;
+        let mut t = 0.0f64;
+        let mut p = 0.0f64;
+        let mut rhomolar = 0.0f64;
+        let mut hmolar = 0.0f64;
+        let mut smolar = 0.0f64;
+        let mut errcode: c_long = 0;
+        let mut msg = [0 as c_char; 512];
+        unsafe {
+            AbstractState_update_and_common_out(
+                handle,
+                pair,
+                &v1v,
+                &v2v,
+                1,
+                &mut t,
+                &mut p,
+                &mut rhomolar,
+                &mut hmolar,
+                &mut smolar,
+                &mut errcode,
+                msg.as_mut_ptr(),
+                512,
+            );
+        }
+        if errcode != 0 {
+            return Err(TESPyError::Network(format!(
+                "CoolProp update failed for {input_pair} (errcode {errcode})"
+            )));
+        }
+        // Mass-basis conversion using the mixture molar mass.
+        let m = self.mixture_molar_mass(fluids, fractions)?;
+        let h = hmolar / m;
+        let s = smolar / m;
+        let v = m / rhomolar;
+        Ok((t, p, v, h, s, m))
+    }
+
+    /// Molar mass of a mixture (kg/mol) from mass fractions.
+    fn mixture_molar_mass(        &self, fluids: &[&str], fractions: &[f64]) -> Result<f64> {
+        // 1/M_mix = sum(x_i / M_i) for mass fractions.
+        let mut inv = 0.0;
+        for (name, x) in fluids.iter().zip(fractions.iter()) {
+            if *x == 0.0 {
+                continue;
+            }
+            let m = self.molar_mass_kgmol(name)?;
+            inv += x / m;
+        }
+        if inv == 0.0 {
+            return Err(TESPyError::Network("empty mixture".into()));
+        }
+        Ok(1.0 / inv)
+    }
+
+    /// Read a fluid-parameter string, parsing it as a double.
+    fn fluid_param_double(        &self, fluid: &str, param: &str) -> Option<f64> {
+        let f = CString::new(fluid).ok()?;
+        let p = CString::new(param).ok()?;
+        let mut buf = [0 as c_char; 256];
+        let n = unsafe { get_fluid_param_string(f.as_ptr(), p.as_ptr(), buf.as_mut_ptr(), 256) };
+        if n <= 0 {
+            return None;
+        }
+        let s = unsafe { CStr::from_ptr(buf.as_ptr()) }
+            .to_str()
+            .ok()?
+            .trim()
+            .to_string();
+        s.parse::<f64>().ok()
+    }
+}
+
+impl Default for CoolPropBackend {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Drop for CoolPropBackend {
+    fn drop(&mut self) {
+        // Free any cached AbstractState handles to avoid leaking CoolProp
+        // state objects.
+        let handles: Vec<c_long> = self
+            .handles
+            .lock()
+            .unwrap()
+            .drain()
+            .map(|(_, h)| h)
+            .collect();
+        for h in handles {
+            let mut errcode: c_long = 0;
+            let mut msg = [0 as c_char; 512];
+            unsafe {
+                AbstractState_free(h, &mut errcode, msg.as_mut_ptr(), 512);
+            }
+        }
+    }
+}
+
+
+impl FluidBackend for CoolPropBackend {
+    fn name(&self) -> &str {
+        "coolprop"
+    }
+
+    fn molar_mass(        &self, fluid: &str) -> f64 {
+        self.molar_mass_kgmol(fluid).unwrap_or(0.0) * 1000.0 // g/mol
+    }
+
+    fn t_min(        &self, fluid: &str) -> f64 {
+        self.fluid_param_double(fluid, "Tmin").unwrap_or(0.0)
+    }
+    fn t_max(        &self, fluid: &str) -> f64 {
+        self.fluid_param_double(fluid, "Tmax").unwrap_or(1e6)
+    }
+    fn p_min(        &self, fluid: &str) -> f64 {
+        self.fluid_param_double(fluid, "pmin").unwrap_or(1e-3)
+    }
+    fn p_max(        &self, fluid: &str) -> f64 {
+        self.fluid_param_double(fluid, "pmax").unwrap_or(1e9)
+    }
+    fn p_crit(        &self, fluid: &str) -> f64 {
+        self.fluid_param_double(fluid, "pcrit").unwrap_or(0.0)
+    }
+    fn t_crit(        &self, fluid: &str) -> f64 {
+        self.fluid_param_double(fluid, "Tcrit").unwrap_or(0.0)
+    }
+
+    fn t_ph(        &self, fluid: &str, p: f64, h: f64) -> Result<PropertyBundle> {
+        let (t, _, v, _, s, _) = self.update_common(&[fluid], &[1.0], "PH", p, h)?;
+        Ok(PropertyBundle {
+            t,
+            s,
+            v,
+            phase: self.phase_ph(fluid, p, h)?,
+        })
+    }
+
+    fn h_pt(        &self, fluid: &str, p: f64, t: f64) -> Result<f64> {
+        self.props_si("H", "P", p, "T", t, fluid)
+    }
+
+    fn h_pq(        &self, fluid: &str, p: f64, q: f64) -> Result<f64> {
+        self.props_si("H", "P", p, "Q", q, fluid)
+    }
+
+    fn s_ph(        &self, fluid: &str, p: f64, h: f64) -> Result<f64> {
+        self.props_si("S", "P", p, "H", h, fluid)
+    }
+
+    fn viscosity_ph(        &self, fluid: &str, p: f64, h: f64) -> Result<f64> {
+        self.props_si("viscosity", "P", p, "H", h, fluid)
+    }
+
+    fn phase_ph(        &self, fluid: &str, p: f64, h: f64) -> Result<Phase> {
+        let s = self.props_si("S", "P", p, "H", h, fluid)?;
+        let t = self.props_si("T", "P", p, "H", h, fluid)?;
+        // Heuristic phase classification from (T, p) relative to saturation.
+        let tdew = self.props_si("T", "P", p, "Q", 1.0, fluid).unwrap_or(t);
+        let tbub = self.props_si("T", "P", p, "Q", 0.0, fluid).unwrap_or(t);
+        if t >= tdew {
+            Ok(Phase::Gas)
+        } else if t <= tbub {
+            Ok(Phase::Liquid)
+        } else {
+            let _ = s;
+            Ok(Phase::TwoPhase)
+        }
+    }
+
+    fn t_dew(        &self, fluid: &str, p: f64) -> Result<f64> {
+        self.props_si("T", "P", p, "Q", 1.0, fluid)
+    }
+    fn t_bubble(        &self, fluid: &str, p: f64) -> Result<f64> {
+        self.props_si("T", "P", p, "Q", 0.0, fluid)
+    }
+
+    fn h_mix_pt(
+        &self,
+        fluids: &[&str],
+        x: &[f64],
+        p: f64,
+        t: f64,
+        _rule: MixingRule,
+    ) -> Result<f64> {
+        let (_, _, _, h, _, _) = self.update_common(fluids, x, "PT", p, t)?;
+        Ok(h)
+    }
+
+    fn t_mix_ph(
+        &self,
+        fluids: &[&str],
+        x: &[f64],
+        p: f64,
+        h: f64,
+        _rule: MixingRule,
+    ) -> Result<f64> {
+        let (t, _, _, _, _, _) = self.update_common(fluids, x, "PH", p, h)?;
+        Ok(t)
+    }
+
+    fn s_mix_ph(
+        &self,
+        fluids: &[&str],
+        x: &[f64],
+        p: f64,
+        h: f64,
+        _rule: MixingRule,
+    ) -> Result<f64> {
+        let (_, _, _, _, s, _) = self.update_common(fluids, x, "PH", p, h)?;
+        Ok(s)
+    }
+
+    fn v_mix_ph(
+        &self,
+        fluids: &[&str],
+        x: &[f64],
+        p: f64,
+        h: f64,
+        _rule: MixingRule,
+    ) -> Result<f64> {
+        let (_, _, v, _, _, _) = self.update_common(fluids, x, "PH", p, h)?;
+        Ok(v)
+    }
+
+    fn phase_mix_ph(
+        &self,
+        fluids: &[&str],
+        x: &[f64],
+        p: f64,
+        h: f64,
+        _rule: MixingRule,
+    ) -> Result<Phase> {
+        let (t, _, _, _, _, _) = self.update_common(fluids, x, "PH", p, h)?;
+        let tdew = self.t_dew_mix(fluids, x, p, _rule)?;
+        let tbub = self.t_bubble_mix(fluids, x, p, _rule)?;
+        if t >= tdew {
+            Ok(Phase::Gas)
+        } else if t <= tbub {
+            Ok(Phase::Liquid)
+        } else {
+            Ok(Phase::TwoPhase)
+        }
+    }
+
+    fn t_dew_mix(
+        &self,
+        fluids: &[&str],
+        x: &[f64],
+        p: f64,
+        _rule: MixingRule,
+    ) -> Result<f64> {
+        // CoolProp: T_dew is the saturation temperature at Q=1.
+        // update_common returns T as the first element.
+        self.update_common(fluids, x, "PQ", p, 1.0)
+            .map(|r| r.0)
+    }
+
+    fn t_bubble_mix(
+        &self,
+        fluids: &[&str],
+        x: &[f64],
+        p: f64,
+        _rule: MixingRule,
+    ) -> Result<f64> {
+        self.update_common(fluids, x, "PQ", p, 0.0).map(|r| r.0)
+    }
+
+    fn isentropic(
+        &self,
+        fluid: &str,
+        p_in: f64,
+        h_in: f64,
+        p_out: f64,
+        _rule: MixingRule,
+    ) -> Result<f64> {
+        let s_in = self.props_si("S", "P", p_in, "H", h_in, fluid)?;
+        self.props_si("H", "P", p_out, "S", s_in, fluid)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // These tests only run when the `coolprop` feature is enabled AND the
+    // CoolProp shared library is linkable. They are skipped in the default
+    // (mock-only) build.
+    #[test]
+    #[cfg(feature = "coolprop")]
+    fn coolprop_water_enthalpy_at_reference() {
+        let mut b = CoolPropBackend::new();
+        // Water at 1 bar, 298.15 K: enthalpy should be a positive, finite value.
+        let h = b.h_pt("water", 101325.0, 298.15).unwrap();
+        assert!(h.is_finite() && h > 0.0);
+    }
+
+    #[test]
+    #[cfg(feature = "coolprop")]
+    fn coolprop_molar_mass_water() {
+        let mut b = CoolPropBackend::new();
+        // Water molar mass ~18.015 g/mol.
+        let m = b.molar_mass("water");
+        assert!((m - 18.015).abs() < 0.01);
+    }
+}

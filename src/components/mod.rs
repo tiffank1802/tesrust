@@ -19,7 +19,7 @@ mod simple_heat_exchanger;
 mod turbine;
 mod valve;
 
-pub use base::{Component, ComponentBase, CompId, EquationKey};
+pub use base::{Component, ComponentBase, CompId, CompVar, EquationKey};
 pub use basics::{Sink, Source};
 pub use compressor::Compressor;
 pub use cycle_closer::CycleCloser;

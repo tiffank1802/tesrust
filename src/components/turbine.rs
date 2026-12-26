@@ -12,7 +12,7 @@
 //!   `(h_out - h_in) * eta_s - (h_out_s - h_in) = 0`
 //! - pressure ratio (when set): `p_out - pr * p_in = 0`
 
-use super::base::{Component, ComponentBase, CompId, EquationKey};
+use super::base::{Component, ComponentBase, CompId, CompVar, EquationKey};
 use crate::connections::Connection;
 use crate::data::SimpleDataContainer;
 use crate::fluid::{FluidBackend, MixingRule};
@@ -70,6 +70,7 @@ impl Turbine {
     /// Set the power.
     pub fn set_power(&mut self, power: f64) {
         self.power = power;
+        self.base.power = Some(power);
         self.base.params.set(
             "P",
             SimpleDataContainer::with_value(power, power, None),
@@ -92,6 +93,10 @@ impl Component for Turbine {
     }
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+
+    fn comp_vars(&self) -> Vec<CompVar> {
+        vec![CompVar::Power]
     }
 
     fn equation_keys(&self) -> Vec<EquationKey> {
@@ -137,7 +142,8 @@ impl Component for Turbine {
                 Some(sum)
             }
             EquationKey::EnergyBalance => {
-                Some(self.power - m_in * (h_out - h_in))
+                // P - m_in * (h_out - h_in) = 0
+                Some(self.comp_var_value(CompVar::Power) - m_in * (h_out - h_in))
             }
             EquationKey::IsentropicEfficiency => {
                 let fluid = ci.base().fluid.fluids.first()?;

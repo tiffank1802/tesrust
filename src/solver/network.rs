@@ -30,6 +30,14 @@ enum PortKind {
     Outlet,
 }
 
+/// A free solver variable: either a connection quantity or a component
+/// variable (power `P`, heat `Q`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FreeVar {
+    Conn(ConnId, Quantity),
+    Comp(CompId, crate::components::CompVar),
+}
+
 /// A network of connections and components.
 pub struct Network {
     /// Ordered connection list.
@@ -40,6 +48,8 @@ pub struct Network {
     pub backend: Box<dyn FluidBackend>,
     /// Solve status (last solve).
     pub status: Status,
+    /// Reference specifications: `(target connection, Ref)`.
+    pub refs: Vec<(ConnId, crate::connections::Ref)>,
     /// Next connection index to assign.
     next_conn: usize,
     /// Next component index to assign.
@@ -54,6 +64,7 @@ impl Network {
             components: Vec::new(),
             backend: Box::new(MockFluidBackend::new()),
             status: Status::SetupError,
+            refs: Vec::new(),
             next_conn: 0,
             next_comp: 0,
         }
@@ -84,6 +95,13 @@ impl Network {
         comp.base_mut().id = id;
         self.components.push(Box::new(comp));
         id
+    }
+
+    /// Add a reference specification: when the referenced connection's mass
+    /// flow is known, it is written into `target` as
+    /// `ref_value * factor + delta`.
+    pub fn add_ref(&mut self, target: ConnId, ref_spec: crate::connections::Ref) {
+        self.refs.push((target, ref_spec));
     }
 
     /// Get a connection by id.
@@ -148,25 +166,31 @@ impl Network {
 
     /// Solve the network.
     ///
-    /// This is the Phase-1 vertical-slice solve for `Source → Pump → Sink`. It
-    /// assembles the free variables (those not fixed by a connection spec),
-    /// builds the residual function from the components' equations, and runs
-    /// the Newton solver.
+    /// Pipeline:
+    /// 1. Build the [`StructureGraph`] from the components' equations.
+    /// 2. Presolve: apply connection specifications, propagate mass flow through
+    ///    the structural mass-flow equalities, anchor enthalpies from
+    ///    temperature specs, resolve references.
+    /// 3. Assemble the free-variable vector: connection quantities not fixed by
+    ///    a spec, plus component variables not given a value.
+    /// 4. Three-tier starting values: given value → structure-propagated value →
+    ///    physically sensible default.
+    /// 5. Run the Newton solver (with line search / singular rescue).
+    /// 6. Store solved values back and set the status.
     pub fn solve(&mut self, _mode: &str) -> Result<Status> {
         self.check_topology()?;
 
-        // Build the structure graph to know the equations and variables.
+        // Build the structure graph to know the equations and connection vars.
         let comp_refs: Vec<&dyn Component> = self.components.iter().map(|c| c.as_ref()).collect();
         let graph = StructureGraph::build(&comp_refs, &self.connections);
 
-        // Assign a variable index to each (conn, quantity) and build the
-        // free-variable mapping. Fixed quantities are removed from the free set.
-        let mut var_index: std::collections::HashMap<(ConnId, Quantity), usize> =
-            std::collections::HashMap::new();
-        let mut free_vars: Vec<(ConnId, Quantity)> = Vec::new();
+        // ---- Presolve -------------------------------------------------------
+        self.presolve()?;
+
+        // ---- Free variable set ---------------------------------------------
+        // Connection variables that are free (not fixed by a spec).
+        let mut free_vars: Vec<FreeVar> = Vec::new();
         for v in &graph.variables {
-            let key = (v.conn, v.quantity);
-            var_index.insert(key, free_vars.len());
             let conn = self.connection(v.conn);
             let fixed = match v.quantity {
                 Quantity::MassFlow => conn.base().spec.m,
@@ -176,49 +200,75 @@ impl Network {
                 _ => false,
             };
             if !fixed {
-                free_vars.push(key);
+                free_vars.push(FreeVar::Conn(v.conn, v.quantity));
+            }
+        }
+        // Component variables: free if not given a value.
+        for ci in 0..self.components.len() {
+            let comp = &self.components[ci];
+            for var in comp.comp_vars() {
+                let val = comp.comp_var_value(var);
+                if val.is_nan() {
+                    free_vars.push(FreeVar::Comp(CompId(ci), var));
+                }
             }
         }
 
-        // Initial guesses for free variables.
+        // ---- Three-tier starting values -------------------------------------
         let mut x0: Vec<f64> = free_vars
             .iter()
-            .map(|(conn, qty)| {
-                let c = self.connection(*conn);
-                match qty {
-                    Quantity::MassFlow => c.base().m,
-                    Quantity::Pressure => c.base().p,
-                    Quantity::Enthalpy => c.base().h,
-                    _ => 1.0,
+            .map(|v| match v {
+                FreeVar::Conn(c, qty) => {
+                    let c = self.connection(*c);
+                    match qty {
+                        Quantity::MassFlow => c.base().m,
+                        Quantity::Pressure => c.base().p,
+                        Quantity::Enthalpy => c.base().h,
+                        _ => 1.0,
+                    }
                 }
+                FreeVar::Comp(ci, var) => self.components[ci.0].comp_var_value(*var),
             })
             .collect();
-
-        // If a free variable is still NaN, give it a sensible initial guess.
-        for (i, (conn, qty)) in free_vars.iter().enumerate() {
+        // Tier 2/3: replace any remaining NaN with sensible defaults.
+        for (i, v) in free_vars.iter().enumerate() {
             if x0[i].is_nan() {
-                x0[i] = match qty {
-                    Quantity::MassFlow => 1.0,
-                    Quantity::Pressure => 1e5,
-                    Quantity::Enthalpy => 300e3,
+                x0[i] = match v {
+                    FreeVar::Conn(_, Quantity::MassFlow) => 1.0,
+                    FreeVar::Conn(_, Quantity::Pressure) => 1e5,
+                    FreeVar::Conn(_, Quantity::Enthalpy) => 300e3,
+                    FreeVar::Comp(_, crate::components::CompVar::Power) => 0.0,
+                    FreeVar::Comp(_, crate::components::CompVar::Heat) => 0.0,
                     _ => 1.0,
                 };
-                // Store the guess back so the residual function reads it.
-                self.set_variable(*conn, *qty, x0[i]);
             }
         }
 
-        // Residual function: evaluate every equation at the current free
-        // variable values.
+        // ---- Residual function ----------------------------------------------
+        // Precompute which equations have any dependents; constant equations
+        // (no dependents, e.g. a fluid equality with a fixed composition) have
+        // a zero Jacobian row and are dropped from the residual vector so the
+        // system stays square and non-singular.
+        let active_eqs: Vec<bool> = {
+            let comp_refs: Vec<&dyn Component> =
+                self.components.iter().map(|c| c.as_ref()).collect();
+            graph
+                .equations
+                .iter()
+                .map(|eq| !comp_refs[eq.comp].dependents(&eq.key).is_empty())
+                .collect()
+        };
         let residual_fn = |x: &[f64]| -> Vec<f64> {
-            // Apply x to the connections.
-            for (i, (conn, qty)) in free_vars.iter().enumerate() {
-                self.set_variable(*conn, *qty, x[i]);
+            for (i, v) in free_vars.iter().enumerate() {
+                self.set_free_var(*v, x[i]);
             }
             let comp_refs: Vec<&dyn Component> =
                 self.components.iter().map(|c| c.as_ref()).collect();
             let mut res = Vec::with_capacity(graph.num_equations());
-            for eq in &graph.equations {
+            for (eq, active) in graph.equations.iter().zip(active_eqs.iter()) {
+                if !*active {
+                    continue;
+                }
                 let comp = &comp_refs[eq.comp];
                 if let Some(r) = comp.eval_residual(&eq.key, &self.connections, self.backend.as_ref())
                 {
@@ -231,8 +281,8 @@ impl Network {
         let outcome = newton_solve(&mut x0, residual_fn, 1e-8, 100);
 
         // Store solved values back.
-        for (i, (conn, qty)) in free_vars.iter().enumerate() {
-            self.set_variable(*conn, *qty, x0[i]);
+        for (i, v) in free_vars.iter().enumerate() {
+            self.set_free_var(*v, x0[i]);
         }
 
         self.status = if outcome.converged {
@@ -243,14 +293,101 @@ impl Network {
         Ok(self.status)
     }
 
-    /// Set a variable value on a connection.
-    fn set_variable(&mut self, conn: ConnId, qty: Quantity, val: f64) {
-        let c = self.connection_mut(conn);
-        match qty {
-            Quantity::MassFlow => c.base_mut().m = val,
-            Quantity::Pressure => c.base_mut().p = val,
-            Quantity::Enthalpy => c.base_mut().h = val,
-            _ => {}
+    /// Presolve: propagate the structural (mass-flow, fluid) equalities and
+    /// anchor enthalpies from temperature specifications before the solve.
+    ///
+    /// This is the Rust analogue of TESPy's `_preprocess` / `_guess_starting_
+    /// values` first pass. It walks the components' structural equations and
+    /// copies known values across the mass-flow equalities, so the Newton
+    /// solver starts from a structurally consistent guess.
+    fn presolve(&mut self) -> Result<()> {
+        // 1. Propagate mass flow through each component's mass-flow equality:
+        //    if an inlet mass flow is known, set the outlet to the same value.
+        //    Collect (inlet, outlet) pairs from the components first, then apply
+        //    the mutations without holding an immutable borrow across them.
+        let mut mass_links: Vec<(ConnId, ConnId)> = Vec::new();
+        for comp in self.components.iter() {
+            for key in comp.equation_keys() {
+                if key != crate::components::EquationKey::MassFlowEquality {
+                    continue;
+                }
+                for &inc in comp.base().inl.iter() {
+                    for &out in comp.base().outl.iter() {
+                        mass_links.push((inc, out));
+                    }
+                }
+            }
+        }
+        for (inc, out) in mass_links {
+            let m_in = self.connection(inc).base().m;
+            if !m_in.is_nan() {
+                self.connection_mut(out).base_mut().m = m_in;
+            }
+        }
+
+        // 2. Anchor enthalpy from the various property specifications. Each
+        //    spec that determines `h` (T, v, x, T_dew, T_bubble) is resolved
+        //    via the backend when the pressure and fluid are known.
+        let backend = self.backend.as_ref();
+        for conn in self.connections.iter_mut() {
+            // Compute the resolved enthalpy (immutable) before mutating.
+            let resolved: Option<f64> = {
+                let b = conn.base();
+                if b.h.is_nan() && b.spec.p {
+                    if b.spec.t {
+                        conn.h_from_t_resolved(backend, b.t_spec)
+                    } else if b.spec.v {
+                        conn.h_from_v(backend)
+                    } else if b.spec.x {
+                        conn.h_from_x(backend)
+                    } else if b.spec.td_dew {
+                        conn.h_from_td_dew(backend)
+                    } else if b.spec.td_bubble {
+                        conn.h_from_td_bubble(backend)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            };
+            if let Some(h) = resolved {
+                conn.base_mut().h = h;
+                conn.base_mut().spec.h = true;
+            }
+        }
+
+        // 3. Resolve reference specifications (Ref): a referenced known value
+        //    is written into the target connection. Compute the writes first,
+        //    then apply them.
+        let mut ref_writes: Vec<(ConnId, f64)> = Vec::new();
+        for (target, r) in &self.refs {
+            let val = self.connection(r.obj).base().m;
+            if val.is_finite() {
+                ref_writes.push((*target, val * r.factor + r.delta));
+            }
+        }
+        for (target, v) in ref_writes {
+            self.connection_mut(target).base_mut().m = v;
+        }
+        Ok(())
+    }
+
+    /// Set a free variable's value (connection or component).
+    fn set_free_var(&mut self, v: FreeVar, val: f64) {
+        match v {
+            FreeVar::Conn(conn, qty) => {
+                let c = self.connection_mut(conn);
+                match qty {
+                    Quantity::MassFlow => c.base_mut().m = val,
+                    Quantity::Pressure => c.base_mut().p = val,
+                    Quantity::Enthalpy => c.base_mut().h = val,
+                    _ => {}
+                }
+            }
+            FreeVar::Comp(ci, var) => {
+                self.components[ci.0].set_comp_var(var, val);
+            }
         }
     }
 }
@@ -302,10 +439,12 @@ mod tests {
         c.base_mut().m = 1.0;
         c.base_mut().p = 1e5;
         c.base_mut().h = h_in;
+        c.base_mut().fluid = crate::data::FluidComposition::from_map(&[("water".to_string(), 1.0)]);
         c.base_mut().spec = Spec { m: true, p: true, h: true, ..Spec::default() };
 
         let c = nw.connection_mut(outg);
         c.base_mut().p = 5e5;
+        c.base_mut().fluid = crate::data::FluidComposition::from_map(&[("water".to_string(), 1.0)]);
         c.base_mut().spec = Spec { p: true, ..Spec::default() };
 
         if let Some(comp) = nw.components.iter_mut().find(|c| c.kind() == "Pump") {
@@ -350,3 +489,5 @@ mod tests {
         assert!(graph.num_variables() >= 10);
     }
 }
+
+

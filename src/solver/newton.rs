@@ -41,17 +41,26 @@ pub fn newton_solve(
     let n = x0.len();
     let mut x = x0.to_vec();
     let mut fval = f(&x);
+    // Track the best (lowest-norm) state seen, for oscillation rescue.
+    let mut best_x = x.clone();
+    let mut best_norm = residual_norm(&fval);
 
     for iter in 0..max_iter {
-        // Convergence check: max |F|.
-        let residual_norm = fval.iter().fold(0.0f64, |acc, v| acc.max(v.abs()));
-        if residual_norm <= tol {
+        // Convergence check: max |F|, propagating NaN (a NaN residual means
+        // the state is not usable and must not count as converged).
+        let norm = residual_norm(&fval);
+        if !norm.is_nan() && norm <= tol {
             x0.copy_from_slice(&x);
             return NewtonOutcome {
                 converged: true,
                 iterations: iter,
-                residual_norm,
+                residual_norm: norm,
             };
+        }
+        // Keep the best state seen so far.
+        if norm < best_norm || best_norm.is_nan() {
+            best_x = x.clone();
+            best_norm = norm;
         }
 
         // Build Jacobian J (n×n) by finite differences.
@@ -72,41 +81,86 @@ pub fn newton_solve(
         let dx = match solve_linear(&j, &fval.iter().map(|v| -v).collect::<Vec<_>>()) {
             Some(dx) => dx,
             None => {
-                // Singular Jacobian: cannot make progress. Stop.
-                x0.copy_from_slice(&x);
-                let final_norm =
-                    fval.iter().fold(0.0f64, |acc, v| acc.max(v.abs()));
+                // Singular Jacobian: cannot make progress. Fall back to the
+                // best state seen and stop.
+                x.copy_from_slice(&best_x);
+                fval = f(&x);
                 return NewtonOutcome {
                     converged: false,
                     iterations: iter,
-                    residual_norm: final_norm,
+                    residual_norm: residual_norm(&fval),
                 };
             }
         };
-        for k in 0..n {
-            x[k] += dx[k];
-        }
 
-        fval = f(&x);
-
-        // Line search / damping: if the residual grew, halve the step and
-        // retry (simple backtracking).
-        let new_norm = fval.iter().fold(0.0f64, |acc, v| acc.max(v.abs()));
-        if new_norm > residual_norm * 1.5 && iter < max_iter - 1 {
-            // Undo and take a smaller step.
+        // Line search with backtracking: try full step, then reduce until the
+        // residual norm decreases (or a floor is reached).
+        let mut alpha = 1.0;
+        let step_dx = dx.clone();
+        let mut accepted = false;
+        let mut attempts = 0;
+        while attempts < 8 {
             for k in 0..n {
-                x[k] -= dx[k] * 0.5;
+                x[k] = best_x[k] + alpha * step_dx[k];
             }
             fval = f(&x);
+            let new_norm = residual_norm(&fval);
+            if !new_norm.is_nan() && (best_norm.is_nan() || new_norm < best_norm * 1.05) {
+                accepted = true;
+                break;
+            }
+            alpha *= 0.5;
+            attempts += 1;
+        }
+
+        if !accepted {
+            // No improvement: oscillation damping — take a smaller step from
+            // the best state and continue; if still stuck, stop.
+            alpha = 0.25;
+            for k in 0..n {
+                x[k] = best_x[k] + alpha * step_dx[k];
+            }
+            fval = f(&x);
+            let new_norm = residual_norm(&fval);
+            if new_norm.is_nan() || (best_norm.is_finite() && new_norm > best_norm) {
+                // Stuck: restore best and stop.
+                x.copy_from_slice(&best_x);
+                fval = f(&x);
+                return NewtonOutcome {
+                    converged: false,
+                    iterations: iter,
+                    residual_norm: residual_norm(&fval),
+                };
+            }
+        }
+
+        let cur_norm = residual_norm(&fval);
+        if !cur_norm.is_nan() && cur_norm < best_norm {
+            best_x = x.clone();
+            best_norm = cur_norm;
         }
     }
 
-    let final_norm = fval.iter().fold(0.0f64, |acc, v| acc.max(v.abs()));
+    // Restore the best state found.
+    x.copy_from_slice(&best_x);
     NewtonOutcome {
         converged: false,
         iterations: max_iter,
-        residual_norm: final_norm,
+        residual_norm: residual_norm(&fval),
     }
+}
+
+/// L∞ residual norm. Propagates NaN: if any residual is NaN the norm is NaN,
+/// so a NaN state is never treated as converged.
+fn residual_norm(fval: &[f64]) -> f64 {
+    fval.iter().fold(0.0f64, |acc, v| {
+        let av = v.abs();
+        if av.is_nan() || acc.is_nan() {
+            f64::NAN
+        } else {
+            acc.max(av)
+        }
+    })
 }
 
 /// Solve the linear system `A · x = b` by Gaussian elimination with partial
@@ -117,18 +171,19 @@ pub fn solve_linear(a: &[Vec<f64>], b: &[f64]) -> Option<Vec<f64>> {
         return None;
     }
     // Work on an augmented copy.
-    let mut m: Vec<Vec<f64>> = a.iter().cloned().collect();
-    for i in 0..n {
-        m[i].push(b[i]);
+    let mut m: Vec<Vec<f64>> = a.to_vec();
+    for (i, row) in m.iter_mut().enumerate() {
+        row.push(b[i]);
     }
 
     for col in 0..n {
         // Partial pivot: find the row with the largest |value| in this column.
         let mut pivot = col;
         let mut max_val = m[col][col].abs();
-        for r in col + 1..n {
-            if m[r][col].abs() > max_val {
-                max_val = m[r][col].abs();
+        for (r, row) in m.iter().enumerate().skip(col + 1) {
+            let val = row[col].abs();
+            if val > max_val {
+                max_val = val;
                 pivot = r;
             }
         }
@@ -150,8 +205,8 @@ pub fn solve_linear(a: &[Vec<f64>], b: &[f64]) -> Option<Vec<f64>> {
     let mut x = vec![0.0f64; n];
     for i in (0..n).rev() {
         let mut sum = m[i][n];
-        for c in i + 1..n {
-            sum -= m[i][c] * x[c];
+        for (cval, xval) in m[i][i + 1..].iter().zip(x[i + 1..].iter()) {
+            sum -= cval * xval;
         }
         x[i] = sum / m[i][i];
     }

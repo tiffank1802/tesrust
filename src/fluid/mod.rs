@@ -11,6 +11,12 @@ mod backend;
 mod mock;
 mod properties;
 
+#[cfg(feature = "coolprop")]
+mod coolprop;
+
 pub use backend::{FluidBackend, Phase, PropertyBundle};
 pub use mock::MockFluidBackend;
 pub use properties::{MixingRule, MixingRuleRegistry};
+
+#[cfg(feature = "coolprop")]
+pub use coolprop::CoolPropBackend;

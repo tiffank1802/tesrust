@@ -13,10 +13,12 @@
 //! scaffolded here; the Phase-1 slice drives them with the single-component
 //! (`Source → Pump → Sink`) structure.
 
+mod decompose;
 mod newton;
 mod network;
 mod structure;
 
+pub use decompose::{Block, BlockDriver, BlockStatus, DulmageMendelsohn};
 pub use newton::newton_solve;
 pub use network::Network;
 pub use structure::StructureGraph;

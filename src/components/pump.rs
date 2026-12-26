@@ -12,7 +12,7 @@
 //!   `(h_out - h_in) * eta_s - (h_out_s - h_in) = 0`
 //!   where `h_out_s = isentropic(p_in, h_in, p_out)`.
 
-use super::base::{Component, ComponentBase, CompId, EquationKey};
+use super::base::{Component, ComponentBase, CompId, CompVar, EquationKey};
 use crate::connections::Connection;
 use crate::data::SimpleDataContainer;
 use crate::fluid::FluidBackend;
@@ -59,6 +59,7 @@ impl Pump {
     /// Set the power.
     pub fn set_power(&mut self, power: f64) {
         self.power = power;
+        self.base.power = Some(power);
         self.base.params.set(
             "P",
             SimpleDataContainer::with_value(power, power, None),
@@ -90,6 +91,10 @@ impl Component for Pump {
             EquationKey::EnergyBalance,
             EquationKey::IsentropicEfficiency,
         ]
+    }
+
+    fn comp_vars(&self) -> Vec<CompVar> {
+        vec![CompVar::Power]
     }
 
     fn eval_residual(
@@ -124,7 +129,7 @@ impl Component for Pump {
             }
             EquationKey::EnergyBalance => {
                 // P - m_in * (h_out - h_in) = 0
-                Some(self.power - m_in * (h_out - h_in))
+                Some(self.comp_var_value(CompVar::Power) - m_in * (h_out - h_in))
             }
             EquationKey::IsentropicEfficiency => {
                 let fluid = ci.base().fluid.fluids.first()?;

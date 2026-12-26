@@ -32,12 +32,16 @@ pub struct Spec {
     pub v: bool,
     /// Vapor fraction `x` is fixed.
     pub x: bool,
+    /// Dew-point temperature `T_dew` is fixed.
+    pub td_dew: bool,
+    /// Bubble-point temperature `T_bubble` is fixed.
+    pub td_bubble: bool,
 }
 
 impl Spec {
     /// Whether any quantity is specified.
     pub fn any(&self) -> bool {
-        self.m || self.p || self.h || self.t || self.v || self.x
+        self.m || self.p || self.h || self.t || self.v || self.x || self.td_dew || self.td_bubble
     }
 }
 
@@ -54,6 +58,16 @@ pub struct ConnectionBase {
     pub p: f64,
     /// Specific enthalpy, J/kg.
     pub h: f64,
+    /// Specific temperature, K (stored when a temperature spec is set).
+    pub t_spec: f64,
+    /// Specific volume, m³/kg (stored when a `v` spec is set).
+    pub v_spec: f64,
+    /// Vapor fraction (stored when an `x` spec is set).
+    pub x_spec: f64,
+    /// Dew-point temperature, K (stored when a `td_dew` spec is set).
+    pub td_dew_spec: f64,
+    /// Bubble-point temperature, K (stored when a `td_bubble` spec is set).
+    pub td_bubble_spec: f64,
     /// Fluid composition (mass fractions over the network fluid list).
     pub fluid: FluidComposition,
     /// Specification flags.
@@ -78,6 +92,11 @@ impl ConnectionBase {
             m: f64::NAN,
             p: f64::NAN,
             h: f64::NAN,
+            t_spec: f64::NAN,
+            v_spec: f64::NAN,
+            x_spec: f64::NAN,
+            td_dew_spec: f64::NAN,
+            td_bubble_spec: f64::NAN,
             fluid: FluidComposition::new(),
             spec: Spec::default(),
             source,
@@ -130,9 +149,10 @@ impl Connection {
         self.base.spec.h = true;
     }
 
-    /// Set the temperature specification (stored as a flag; `h` is resolved
-    /// from `(p, T, fluid)` during presolve).
+    /// Set the temperature specification (stored as a flag and value; `h` is
+    /// resolved from `(p, T, fluid)` during presolve).
     pub fn set_t(&mut self, t_si: f64) {
+        self.base.t_spec = t_si;
         self.base.spec.t = true;
         // Temperature anchors the enthalpy: resolve h now if p and fluid are
         // known, otherwise defer.
@@ -144,11 +164,84 @@ impl Connection {
         }
     }
 
+    /// Set the specific-volume specification (m³/kg).
+    pub fn set_v(&mut self, v_si: f64) {
+        self.base.v_spec = v_si;
+        self.base.spec.v = true;
+    }
+
+    /// Set the vapor-fraction specification.
+    pub fn set_x(&mut self, x: f64) {
+        self.base.x_spec = x;
+        self.base.spec.x = true;
+    }
+
+    /// Set the dew-point-temperature specification (K).
+    pub fn set_td_dew(&mut self, t: f64) {
+        self.base.td_dew_spec = t;
+        self.base.spec.td_dew = true;
+    }
+
+    /// Set the bubble-point-temperature specification (K).
+    pub fn set_td_bubble(&mut self, t: f64) {
+        self.base.td_bubble_spec = t;
+        self.base.spec.td_bubble = true;
+    }
+
+    /// Resolve the connection's enthalpy from a specific-volume spec:
+    /// given `(p, v)` compute `h` via the backend.
+    pub fn h_from_v(&self, backend: &dyn FluidBackend) -> Option<f64> {
+        let fluid = self.base.fluid.fluids.first()?;
+        if self.base.p.is_nan() || self.base.v_spec.is_nan() {
+            return None;
+        }
+        // v = R*T/p  =>  T = v*p/R (ideal-gas); use backend.t_ph via an
+        // inversion: solve h such that v(p, h) == v_spec.
+        backend.h_from_v_p(fluid, self.base.p, self.base.v_spec).ok()
+    }
+
+    /// Resolve the connection's enthalpy from a vapor-fraction spec:
+    /// given `(p, x)` compute `h` via the backend.
+    pub fn h_from_x(&self, backend: &dyn FluidBackend) -> Option<f64> {
+        let fluid = self.base.fluid.fluids.first()?;
+        if self.base.p.is_nan() {
+            return None;
+        }
+        backend.h_pq(fluid, self.base.p, self.base.x_spec).ok()
+    }
+
+    /// Resolve the connection's enthalpy from a dew-point-temperature spec:
+    /// at `T_dew` and `p`, the fluid is saturated vapor.
+    pub fn h_from_td_dew(&self, backend: &dyn FluidBackend) -> Option<f64> {
+        let fluid = self.base.fluid.fluids.first()?;
+        if self.base.p.is_nan() {
+            return None;
+        }
+        backend.h_pt(fluid, self.base.p, self.base.td_dew_spec).ok()
+    }
+
+    /// Resolve the connection's enthalpy from a bubble-point-temperature spec:
+    /// at `T_bubble` and `p`, the fluid is saturated liquid.
+    pub fn h_from_td_bubble(&self, backend: &dyn FluidBackend) -> Option<f64> {
+        let fluid = self.base.fluid.fluids.first()?;
+        if self.base.p.is_nan() {
+            return None;
+        }
+        backend.h_pt(fluid, self.base.p, self.base.td_bubble_spec).ok()
+    }
+
     /// Resolve the connection's enthalpy from its temperature specification
     /// using the fluid backend.
     pub fn h_from_t(&self, t_si: f64) -> Option<f64> {
         let fluid = self.base.fluid.fluids.first()?;
         let backend = crate::fluid::MockFluidBackend::new();
+        backend.h_pt(fluid, self.base.p, t_si).ok()
+    }
+
+    /// Resolve the connection's enthalpy from its temperature specification
+    /// using an explicit backend (used by the network presolve).
+    pub fn h_from_t_resolved(&self, backend: &dyn FluidBackend, t_si: f64) -> Option<f64> {
+        let fluid = self.base.fluid.fluids.first()?;
         backend.h_pt(fluid, self.base.p, t_si).ok()
     }
 

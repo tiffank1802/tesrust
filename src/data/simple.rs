@@ -47,7 +47,7 @@ impl SimpleDataContainer {
 
     /// Whether the container holds a usable value.
     pub fn has_value(&self) -> bool {
-        self.val_si.map_or(false, |v| !v.is_nan())
+        self.val_si.is_some_and(|v| !v.is_nan())
     }
 }
 

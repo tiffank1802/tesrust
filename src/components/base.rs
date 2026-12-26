@@ -31,6 +31,10 @@ pub struct ComponentBase {
     pub heat_inl: Vec<ConnId>,
     /// Heat-connector (outlet) connection ids.
     pub heat_outl: Vec<ConnId>,
+    /// Component-level power `P` (SI, W) if set.
+    pub power: Option<f64>,
+    /// Component-level heat transfer `Q` (SI, W) if set.
+    pub heat: Option<f64>,
     /// Component parameters (name → container).
     pub params: ComponentProperties,
 }
@@ -47,6 +51,8 @@ impl ComponentBase {
             power_outl: Vec::new(),
             heat_inl: Vec::new(),
             heat_outl: Vec::new(),
+            power: None,
+            heat: None,
             params: ComponentProperties::new(),
         }
     }
@@ -65,6 +71,19 @@ impl ComponentBase {
     pub fn power_inlet(&self) -> Option<ConnId> {
         self.power_inl.first().copied()
     }
+}
+
+/// The kind of a component-level solver variable (e.g. a component's power
+/// `P` or heat transfer `Q`), as opposed to a connection-level variable.
+///
+/// TESPy lets component parameters be solver variables (`is_var=True`); the
+/// Rust solver treats them uniformly with connection variables.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CompVar {
+    /// Power `P`, W.
+    Power,
+    /// Heat transfer `Q`, W.
+    Heat,
 }
 
 /// The equation interface the solver uses.
@@ -111,6 +130,34 @@ pub trait Component {
     /// as a flat list of `(ConnId, Quantity)` pairs. Used to build the
     /// Jacobian sparsity pattern.
     fn dependents(&self, key: &EquationKey) -> Vec<(ConnId, crate::units::Quantity)>;
+
+    /// Component-level solver variables this component supports (e.g. power
+    /// `P`, heat `Q`). Whether each is a solver variable or a given value is
+    /// decided by the network: a value already set is treated as given, an
+    /// unset one becomes a solver variable. Mirrors TESPy's `P.is_var`.
+    /// Defaults to empty.
+    fn comp_vars(&self) -> Vec<CompVar> {
+        Vec::new()
+    }
+
+    /// Current value of a component-level variable (SI units). Used as the
+    /// starting value / working value during the solve.
+    fn comp_var_value(&self, var: CompVar) -> f64 {
+        match var {
+            CompVar::Power => self.base().power.unwrap_or(f64::NAN),
+            CompVar::Heat => self.base().heat.unwrap_or(f64::NAN),
+        }
+    }
+
+    /// Set a component-level variable (SI units). Called by the solver to
+    /// store a solved value.
+    fn set_comp_var(&mut self, var: CompVar, value: f64) {
+        let b = self.base_mut();
+        match var {
+            CompVar::Power => b.power = Some(value),
+            CompVar::Heat => b.heat = Some(value),
+        }
+    }
 }
 
 /// A lightweight, hashable equation identifier.
