@@ -11,7 +11,9 @@
 //! port-name strings (the port graph is resolved during topology checking).
 
 mod base;
+mod humidair;
 mod power_connection;
 
 pub use base::{ConnId, Connection, ConnectionBase, Spec};
+pub use humidair::HAConnection;
 pub use power_connection::{HeatConnection, PowerConnection, PowerConnCore, Ref};

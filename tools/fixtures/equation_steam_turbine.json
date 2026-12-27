@@ -1,0 +1,34 @@
+{
+  "reference": "tespy-0.11.4",
+  "generator": "tools/gen_reference.py",
+  "name": "equation_steam_turbine",
+  "description": "SteamTurbine: Baumann wetness isentropic-efficiency residual.",
+  "type": "equation_unit",
+  "component": {
+    "label": "st",
+    "type": "SteamTurbine"
+  },
+  "connections": [
+    {
+      "label": "in1",
+      "m": 1.0,
+      "p": 1013250.0,
+      "h": 3000000.0,
+      "fluid": {
+        "H2O": 1.0
+      }
+    },
+    {
+      "label": "out1",
+      "m": 1.0,
+      "p": 101325.0,
+      "h": 2500000.0,
+      "fluid": {
+        "H2O": 1.0
+      }
+    }
+  ],
+  "equations": {
+    "eta_s_wet": null
+  }
+}

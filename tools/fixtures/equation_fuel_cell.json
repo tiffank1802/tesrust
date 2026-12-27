@@ -1,0 +1,61 @@
+{
+  "reference": "tespy-0.11.4",
+  "generator": "tools/gen_reference.py",
+  "name": "equation_fuel_cell",
+  "description": "FuelCell: energy-balance residual at a perturbed state.",
+  "type": "equation_unit",
+  "component": {
+    "label": "fc",
+    "type": "FuelCell"
+  },
+  "connections": [
+    {
+      "label": "in1",
+      "m": 1.0,
+      "p": 101325.0,
+      "h": 250000.0,
+      "fluid": {
+        "H2O": 1.0
+      }
+    },
+    {
+      "label": "in2",
+      "m": 0.5,
+      "p": 101325.0,
+      "h": 250000.0,
+      "fluid": {
+        "O2": 1.0
+      }
+    },
+    {
+      "label": "in3",
+      "m": 0.1,
+      "p": 101325.0,
+      "h": 300000.0,
+      "fluid": {
+        "H2": 1.0
+      }
+    },
+    {
+      "label": "out1",
+      "m": 1.0,
+      "p": 101325.0,
+      "h": 260000.0,
+      "fluid": {
+        "H2O": 1.0
+      }
+    },
+    {
+      "label": "out2",
+      "m": 0.6,
+      "p": 101325.0,
+      "h": 250000.0,
+      "fluid": {
+        "H2O": 1.0
+      }
+    }
+  ],
+  "equations": {
+    "energy_balance": null
+  }
+}

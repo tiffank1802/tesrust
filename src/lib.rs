@@ -16,6 +16,8 @@ pub mod connections;
 pub mod data;
 pub mod error;
 pub mod fluid;
+pub mod io;
+pub mod optimization;
 pub mod solver;
 pub mod units;
 

@@ -97,6 +97,17 @@ impl Network {
         id
     }
 
+    /// Add an already-boxed component (used by the IO importer), returning its
+    /// [`CompId`].
+    pub fn add_boxed_component(&mut self, comp: Box<dyn Component>) -> CompId {
+        let id = CompId(self.next_comp);
+        self.next_comp += 1;
+        let mut comp = comp;
+        comp.base_mut().id = id;
+        self.components.push(comp);
+        id
+    }
+
     /// Add a reference specification: when the referenced connection's mass
     /// flow is known, it is written into `target` as
     /// `ref_value * factor + delta`.

@@ -1,0 +1,51 @@
+{
+  "reference": "tespy-0.11.4",
+  "generator": "tools/gen_reference.py",
+  "name": "equation_combustion_chamber",
+  "description": "CombustionChamber: mass-flow equality at a stoichiometric flue-gas state.",
+  "type": "equation_unit",
+  "component": {
+    "label": "cc",
+    "type": "CombustionChamber"
+  },
+  "connections": [
+    {
+      "label": "in1",
+      "m": 1.0,
+      "p": 101325.0,
+      "h": 300000.0,
+      "fluid": {
+        "N2": 0.7553,
+        "O2": 0.2314,
+        "CO2": 0.0004,
+        "Ar": 0.0129
+      }
+    },
+    {
+      "label": "in2",
+      "m": 0.1,
+      "p": 101325.0,
+      "h": 300000.0,
+      "fluid": {
+        "CH4": 0.96,
+        "CO2": 0.03,
+        "H2": 0.01
+      }
+    },
+    {
+      "label": "out1",
+      "m": 1.1,
+      "p": 101325.0,
+      "h": 1500000.0,
+      "fluid": {
+        "N2": 0.7,
+        "O2": 0.1,
+        "CO2": 0.05,
+        "H2O": 0.15
+      }
+    }
+  ],
+  "equations": {
+    "mass_flow_equality": 0.0
+  }
+}

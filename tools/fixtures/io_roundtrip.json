@@ -1,0 +1,36 @@
+{
+  "reference": "tespy-0.11.4",
+  "generator": "tools/gen_reference.py",
+  "name": "io_roundtrip",
+  "description": "A minimal network (Source -> SimpleHeatExchanger) for JSON export/import round-trip tests.",
+  "type": "network",
+  "network": {
+    "num_conns": 1,
+    "num_comps": 2
+  },
+  "components": {
+    "src": {
+      "class": "Source",
+      "label": "src"
+    },
+    "hx": {
+      "class": "SimpleHeatExchanger",
+      "label": "hx"
+    }
+  },
+  "connections": {
+    "c1": {
+      "label": "c1",
+      "source_comp": 0,
+      "source_port": "out1",
+      "target_comp": 1,
+      "target_port": "in1",
+      "m": 1.0,
+      "p": 101325.0,
+      "h": 300000.0,
+      "fluid": {
+        "water": 1.0
+      }
+    }
+  }
+}

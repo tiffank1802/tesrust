@@ -11,24 +11,32 @@
 
 mod base;
 mod basics;
+mod combustion;
 mod compressor;
 mod cycle_closer;
+mod displacementmachinery;
 mod energy;
 mod heat_exchanger;
 mod nodes;
 mod ntu_heat_exchanger;
 mod pipe;
 mod pump;
+mod reactors;
 mod sectioned;
 mod solar;
 mod simple_heat_exchanger;
 mod turbine;
+mod turbomachinery;
 mod valve;
 
 pub use base::{Component, ComponentBase, CompId, CompVar, EquationKey};
-pub use basics::{Sink, Source};
+pub use basics::{Sink, Source, SubsystemInterface};
+pub use combustion::{CombustionChamber, CombustionEngine, DiabaticCombustionChamber};
 pub use compressor::Compressor;
 pub use cycle_closer::CycleCloser;
+pub use displacementmachinery::{
+    DisplacementMachine, PolynomialCompressor, PolynomialCompressorWithCooling,
+};
 pub use energy::{
     EnergyBus, EnergyConverter, Generator, HeatBus, HeatSink, HeatSource, Motor, PowerBus,
     PowerSink, PowerSource,
@@ -40,8 +48,10 @@ pub use nodes::{Drum, DropletSeparator, EquilibriumSeparator, Merge, Node, Separ
 pub use ntu_heat_exchanger::NTUHeatExchanger;
 pub use pipe::Pipe;
 pub use pump::Pump;
+pub use reactors::{FuelCell, WaterElectrolyzer};
 pub use sectioned::{lmtd_per_section, MovingBoundaryHeatExchanger, SectionedHeatExchanger};
 pub use solar::{ParabolicTrough, SolarCollector, SolarParams};
 pub use simple_heat_exchanger::SimpleHeatExchanger;
 pub use turbine::Turbine;
+pub use turbomachinery::{SteamTurbine, TurboCompressor};
 pub use valve::Valve;

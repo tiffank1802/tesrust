@@ -234,6 +234,60 @@ pub enum EquationKey {
     PressureEquality,
     /// Node fluid balance: `Σ m_in·x_in - m_out·x_out` per fluid.
     FluidBalance,
+    /// Combustion stoichiometry residual (vector, scalarized as max abs).
+    Stoichiometry,
+    /// Combustion air/fuel ratio: `lamb - n_oxygen/n_oxygen_stoich`.
+    Lambda,
+    /// Combustion thermal input: `ti - LHV·m_fuel`.
+    Ti,
+    /// Combustion-engine heat to the working fluid.
+    Q1,
+    /// Combustion-engine heat to the cooling water.
+    Q2,
+    /// Combustion-engine thermal-input vs. power characteristic.
+    TiPChar,
+    /// Combustion-engine Q1 characteristic.
+    Q1Char,
+    /// Combustion-engine Q2 characteristic.
+    Q2Char,
+    /// Combustion-engine Qloss characteristic.
+    QlossChar,
+    /// Reactor mass-flow relation (e.g. H2/O2 stoichiometric ratio).
+    ReactorMassFlow,
+    /// Reactor specific energy: `P - m·e`.
+    SpecificEnergy,
+    /// Reactor heat output: `Q - m·(h_out - h_in)`.
+    Heat,
+    /// Reactor gas-temperature equation.
+    GasTemperature,
+    /// Displacement energy balance with heat-dissipation ratio.
+    EnergyBalanceGroup,
+    /// Displacement isentropic-efficiency group.
+    EtaSGroup,
+    /// Displacement isentropic-efficiency polynomial group.
+    EtaSPolyGroup,
+    /// Displacement volumetric-efficiency group (rpm).
+    EtaVolGroup,
+    /// Displacement volumetric-efficiency group (frequency).
+    EtaVolFrequencyGroup,
+    /// Displacement volumetric-efficiency polynomial group (rpm).
+    EtaVolPolyGroup,
+    /// Displacement volumetric-efficiency polynomial group (frequency).
+    EtaVolPolyFrequencyGroup,
+    /// Steam-turbine Baumann wetness-rule isentropic efficiency.
+    EtaSWet,
+    /// Turbo-compressor 2-D efficiency map.
+    CharMapEtaS,
+    /// Turbo-compressor 2-D pressure-ratio map.
+    CharMapPr,
+    /// Subsystem pressure equality.
+    PressureEqualityConstraint,
+    /// Subsystem enthalpy equality.
+    EnthalpyEqualityConstraint,
+    /// Subsystem power-connector equality.
+    PowerEqualityConstraint,
+    /// Subsystem heat-connector equality.
+    HeatEqualityConstraint,
 }
 
 impl EquationKey {
@@ -273,6 +327,33 @@ impl EquationKey {
             EquationKey::OutletState => "outlet_state",
             EquationKey::PressureEquality => "pressure_equality",
             EquationKey::FluidBalance => "fluid_balance",
+            EquationKey::Stoichiometry => "stoichiometry",
+            EquationKey::Lambda => "lambda",
+            EquationKey::Ti => "ti",
+            EquationKey::Q1 => "Q1",
+            EquationKey::Q2 => "Q2",
+            EquationKey::TiPChar => "tiP_char",
+            EquationKey::Q1Char => "Q1_char",
+            EquationKey::Q2Char => "Q2_char",
+            EquationKey::QlossChar => "Qloss_char",
+            EquationKey::ReactorMassFlow => "reactor_mass_flow",
+            EquationKey::SpecificEnergy => "specific_energy",
+            EquationKey::Heat => "heat",
+            EquationKey::GasTemperature => "gas_temperature",
+            EquationKey::EnergyBalanceGroup => "energy_balance_group",
+            EquationKey::EtaSGroup => "eta_s_group",
+            EquationKey::EtaSPolyGroup => "eta_s_poly_group",
+            EquationKey::EtaVolGroup => "eta_vol_group",
+            EquationKey::EtaVolFrequencyGroup => "eta_vol_frequency_group",
+            EquationKey::EtaVolPolyGroup => "eta_vol_poly_group",
+            EquationKey::EtaVolPolyFrequencyGroup => "eta_vol_poly_frequency_group",
+            EquationKey::EtaSWet => "eta_s_wet",
+            EquationKey::CharMapEtaS => "char_map_eta_s",
+            EquationKey::CharMapPr => "char_map_pr",
+            EquationKey::PressureEqualityConstraint => "pressure_equality_constraint",
+            EquationKey::EnthalpyEqualityConstraint => "enthalpy_equality_constraint",
+            EquationKey::PowerEqualityConstraint => "power_equality_constraint",
+            EquationKey::HeatEqualityConstraint => "heat_equality_constraint",
         }
     }
 }

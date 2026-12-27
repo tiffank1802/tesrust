@@ -77,6 +77,30 @@ pub trait FluidBackend: Send + Sync {
         let h2 = self.h_pt(fluid, p, t + 1.0)?;
         Ok(h2 - h1)
     }
+
+    /// Humid-air property lookup via `HAPropsSI` (three input pairs).
+    /// Default implementation is unavailable (returns an error); the
+    /// CoolProp backend overrides it.
+    fn ha_props_si(
+        &self,
+        _output: &str,
+        _n1: &str,
+        _p1: f64,
+        _n2: &str,
+        _p2: f64,
+        _n3: &str,
+        _p3: f64,
+    ) -> Result<f64> {
+        Err(crate::error::TESPyError::Network(
+            "humid-air properties unavailable".into(),
+        ))
+    }
+
+    /// The chemical formula string of a fluid (e.g. `{C}_{1}{H}_{4}`).
+    /// Default implementation returns the fluid name unchanged.
+    fn fluid_formula(&self, fluid: &str) -> Result<String> {
+        Ok(fluid.to_string())
+    }
     /// Enthalpy from pressure and specific volume (`(p, v)` → `h`).
     ///
     /// Inverts the specific-volume relation by bisection over `h`, using
@@ -96,6 +120,19 @@ pub trait FluidBackend: Send + Sync {
             }
         }
         Ok(0.5 * (lo + hi))
+    }
+    /// Mass density from pressure and enthalpy.
+    ///
+    /// Default implementation derives it from the specific volume via
+    /// [`FluidBackend::t_ph`]. Backends may override with a direct call.
+    fn rho_pt(&self, fluid: &str, p: f64, h: f64) -> Result<f64> {
+        let bundle = self.t_ph(fluid, p, h)?;
+        if bundle.v == 0.0 {
+            return Err(crate::error::TESPyError::Network(
+                "zero specific volume".into(),
+            ));
+        }
+        Ok(1.0 / bundle.v)
     }
     /// Entropy from pressure and enthalpy.
     fn s_ph(&self, fluid: &str, p: f64, h: f64) -> Result<f64>;

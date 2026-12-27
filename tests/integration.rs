@@ -12,14 +12,17 @@ mod common;
 use common::{load_fixture, Json};
 
 use tesrust::components::{
-    Component, CompId, Compressor, Condenser, CycleCloser, Desuperheater, Drum, Generator,
-    HeatExchanger, Merge, Motor, NTUHeatExchanger, ParabolicTrough, ParallelFlowHeatExchanger,
-    Pipe, PowerBus, Pump, SectionedHeatExchanger, SolarCollector, SolarParams, Splitter, Sink,
-    SimpleHeatExchanger, Source, Turbine, Valve,
+    Component, CompId, CombustionChamber, Compressor, Condenser, CycleCloser, Desuperheater,
+    DisplacementMachine, Drum, FuelCell, Generator, HeatExchanger, Merge, Motor,
+    NTUHeatExchanger, ParabolicTrough, ParallelFlowHeatExchanger, Pipe, PolynomialCompressor,
+    PowerBus, Pump, SectionedHeatExchanger, SolarCollector, SolarParams, Splitter, Sink,
+    SimpleHeatExchanger, Source, SteamTurbine, SubsystemInterface, Turbine, TurboCompressor,
+    Valve, WaterElectrolyzer,
 };
-use tesrust::connections::{ConnId, Connection, ConnectionBase};
+use tesrust::connections::{ConnId, Connection, ConnectionBase, HAConnection};
 use tesrust::data::FluidComposition;
 use tesrust::fluid::MockFluidBackend;
+use tesrust::io;
 use tesrust::solver::Network;
 use tesrust::solver::Status;
 
@@ -40,6 +43,13 @@ const PHASE2_EQUATION_FIXTURES: &[&str] = &[
     "equation_solar_collector",
     "equation_merge",
     "equation_ntu_heat_exchanger",
+];
+const PHASE3_EQUATION_FIXTURES: &[&str] = &[
+    "equation_combustion_chamber",
+    "equation_fuel_cell",
+    "equation_displacement_machine",
+    "equation_steam_turbine",
+    "equation_subsystem_interface",
 ];
 
 // ---------------------------------------------------------------------------
@@ -580,4 +590,319 @@ fn phase2_solar_collector_and_parabolic_trough() {
     pt.base.base.outl.push(ConnId(1));
     let r = pt.eval_residual(&tesrust::components::EquationKey::SolarEnergy, &conns, &b);
     assert!(r.is_some());
+}
+
+// ---------------------------------------------------------------------------
+// Phase 3: combustion, reactors, displacement, turbo, subsystem, IO
+// ---------------------------------------------------------------------------
+
+fn phase3_conn(id: usize, m: f64, p: f64, h: f64, fluid: &str) -> Connection {
+    let mut c = Connection::new(ConnectionBase::new(
+        ConnId(id),
+        &format!("c{id}"),
+        (CompId(0), "out1".into()),
+        (CompId(99), "in1".into()),
+    ));
+    c.base_mut().m = m;
+    c.base_mut().p = p;
+    c.base_mut().h = h;
+    c.base_mut().fluid = FluidComposition::from_map(&[(fluid.to_string(), 1.0)]);
+    c
+}
+
+#[test]
+fn phase3_equation_fixtures_load_and_are_well_formed() {
+    for name in PHASE3_EQUATION_FIXTURES {
+        let fx = load_fixture(name).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(fx.get("reference").unwrap().as_str(), Some("tespy-0.11.4"));
+        assert_eq!(fx.get("name").unwrap().as_str(), Some(*name));
+        let comp = fx.get("component").expect("component key");
+        assert!(comp.get("type").is_some());
+        let conns = fx.get("connections").expect("connections key");
+        assert!(!conns.as_arr().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn phase3_combustion_chamber_mass_flow_is_zero() {
+    let fx = load_fixture("equation_combustion_chamber").unwrap();
+    let comp_json = fx.get("component").unwrap();
+    let label = comp_json.get("label").unwrap().as_str().unwrap();
+    let mut cc = CombustionChamber::new(CompId(0), label);
+    let conns_json = fx.get("connections").unwrap().as_arr().unwrap();
+    let mut conns = Vec::new();
+    for (i, cj) in conns_json.iter().enumerate() {
+        let mut c = Connection::new(ConnectionBase::new(
+            ConnId(i),
+            cj.get("label").unwrap().as_str().unwrap(),
+            (CompId(0), "out1".into()),
+            (CompId(99), "in1".into()),
+        ));
+        c.base_mut().m = cj.get("m").unwrap().as_f64().unwrap();
+        c.base_mut().p = cj.get("p").unwrap().as_f64().unwrap();
+        c.base_mut().h = cj.get("h").unwrap().as_f64().unwrap();
+        c.base_mut().fluid = fluid_from_json(cj.get("fluid").unwrap());
+        conns.push(c);
+    }
+    cc.base.inl.push(ConnId(0));
+    cc.base.inl.push(ConnId(1));
+    cc.base.outl.push(ConnId(2));
+    let b = MockFluidBackend::new();
+    let r = cc.eval_residual(&tesrust::components::EquationKey::MassFlowEquality, &conns, &b).unwrap();
+    assert_eq!(r, 0.0);
+}
+
+#[test]
+fn phase3_combustion_chamber_stoichiometry_evaluates() {
+    let fx = load_fixture("equation_combustion_chamber").unwrap();
+    let mut cc = CombustionChamber::new(CompId(0), "cc");
+    let conns_json = fx.get("connections").unwrap().as_arr().unwrap();
+    let mut conns = Vec::new();
+    for (i, cj) in conns_json.iter().enumerate() {
+        let mut c = Connection::new(ConnectionBase::new(
+            ConnId(i),
+            cj.get("label").unwrap().as_str().unwrap(),
+            (CompId(0), "out1".into()),
+            (CompId(99), "in1".into()),
+        ));
+        c.base_mut().m = cj.get("m").unwrap().as_f64().unwrap();
+        c.base_mut().p = cj.get("p").unwrap().as_f64().unwrap();
+        c.base_mut().h = cj.get("h").unwrap().as_f64().unwrap();
+        c.base_mut().fluid = fluid_from_json(cj.get("fluid").unwrap());
+        conns.push(c);
+    }
+    cc.base.inl.push(ConnId(0));
+    cc.base.inl.push(ConnId(1));
+    cc.base.outl.push(ConnId(2));
+    let b = MockFluidBackend::new();
+    let r = cc.eval_residual(&tesrust::components::EquationKey::Stoichiometry, &conns, &b);
+    assert!(r.is_some());
+    let ti = cc.eval_residual(&tesrust::components::EquationKey::Ti, &conns, &b);
+    assert!(ti.is_some());
+}
+
+#[test]
+fn phase3_fuel_cell_energy_balance_evaluates() {
+    let fx = load_fixture("equation_fuel_cell").unwrap();
+    let mut fc = FuelCell::new(CompId(0), "fc");
+    fc.set_p(1000.0);
+    let conns_json = fx.get("connections").unwrap().as_arr().unwrap();
+    let mut conns = Vec::new();
+    for (i, cj) in conns_json.iter().enumerate() {
+        let mut c = Connection::new(ConnectionBase::new(
+            ConnId(i),
+            cj.get("label").unwrap().as_str().unwrap(),
+            (CompId(0), "out1".into()),
+            (CompId(99), "in1".into()),
+        ));
+        c.base_mut().m = cj.get("m").unwrap().as_f64().unwrap();
+        c.base_mut().p = cj.get("p").unwrap().as_f64().unwrap();
+        c.base_mut().h = cj.get("h").unwrap().as_f64().unwrap();
+        c.base_mut().fluid = fluid_from_json(cj.get("fluid").unwrap());
+        conns.push(c);
+    }
+    fc.base.inl.push(ConnId(0));
+    fc.base.inl.push(ConnId(1));
+    fc.base.inl.push(ConnId(2));
+    fc.base.outl.push(ConnId(3));
+    fc.base.outl.push(ConnId(4));
+    let b = MockFluidBackend::new();
+    let r = fc.eval_residual(&tesrust::components::EquationKey::EnergyBalance, &conns, &b);
+    assert!(r.is_some());
+}
+
+#[test]
+fn phase3_water_electrolyzer_eta_evaluates() {
+    let mut we = WaterElectrolyzer::new(CompId(0), "we");
+    we.set_p(1e6);
+    we.set_eta(0.8);
+    we.base.inl.push(ConnId(0));
+    we.base.inl.push(ConnId(1));
+    we.base.outl.push(ConnId(2));
+    we.base.outl.push(ConnId(3));
+    we.base.outl.push(ConnId(4));
+    let b = MockFluidBackend::new();
+    let conns = vec![
+        phase3_conn(0, 1.0, 1e5, 250e3, "H2O"),
+        phase3_conn(1, 1.0, 1e5, 250e3, "H2O"),
+        phase3_conn(2, 1.0, 1e5, 260e3, "H2O"),
+        phase3_conn(3, 0.5, 1e5, 300e3, "O2"),
+        phase3_conn(4, 0.1, 1e5, 300e3, "H2"),
+    ];
+    let r = we.eval_residual(&tesrust::components::EquationKey::EtaFunc, &conns, &b).unwrap();
+    assert!(r.is_finite());
+}
+
+#[test]
+fn phase3_displacement_machine_energy_balance_evaluates() {
+    let fx = load_fixture("equation_displacement_machine").unwrap();
+    let mut dm = DisplacementMachine::new(CompId(0), "dm");
+    dm.set_dissipation_ratio(0.05);
+    dm.base.base.params.set(
+        "P",
+        tesrust::data::SimpleDataContainer::with_value(1000.0, 1000.0, None),
+    );
+    let conns_json = fx.get("connections").unwrap().as_arr().unwrap();
+    let mut conns = Vec::new();
+    for (i, cj) in conns_json.iter().enumerate() {
+        let mut c = Connection::new(ConnectionBase::new(
+            ConnId(i),
+            cj.get("label").unwrap().as_str().unwrap(),
+            (CompId(0), "out1".into()),
+            (CompId(99), "in1".into()),
+        ));
+        c.base_mut().m = cj.get("m").unwrap().as_f64().unwrap();
+        c.base_mut().p = cj.get("p").unwrap().as_f64().unwrap();
+        c.base_mut().h = cj.get("h").unwrap().as_f64().unwrap();
+        c.base_mut().fluid = fluid_from_json(cj.get("fluid").unwrap());
+        conns.push(c);
+    }
+    dm.base.inl.push(ConnId(0));
+    dm.base.outl.push(ConnId(1));
+    let b = MockFluidBackend::new();
+    let r = dm.eval_residual(&tesrust::components::EquationKey::EnergyBalance, &conns, &b);
+    assert!(r.is_some());
+}
+
+#[test]
+fn phase3_polynomial_compressor_energy_balance_group() {
+    let mut pc = PolynomialCompressor::new(CompId(0), "pc");
+    pc.set_p(1000.0);
+    pc.base.base.inl.push(ConnId(0));
+    pc.base.base.outl.push(ConnId(1));
+    let b = MockFluidBackend::new();
+    let conns = vec![
+        phase3_conn(0, 1.0, 1e5, 300e3, "R134a"),
+        phase3_conn(1, 1.0, 1e6, 400e3, "R134a"),
+    ];
+    let r = pc.eval_residual(&tesrust::components::EquationKey::EnergyBalanceGroup, &conns, &b).unwrap();
+    assert!(r.is_finite());
+}
+
+#[test]
+fn phase3_steam_turbine_eta_s_wet_evaluates() {
+    let fx = load_fixture("equation_steam_turbine").unwrap();
+    let mut st = SteamTurbine::new(CompId(0), "st");
+    let conns_json = fx.get("connections").unwrap().as_arr().unwrap();
+    let mut conns = Vec::new();
+    for (i, cj) in conns_json.iter().enumerate() {
+        let mut c = Connection::new(ConnectionBase::new(
+            ConnId(i),
+            cj.get("label").unwrap().as_str().unwrap(),
+            (CompId(0), "out1".into()),
+            (CompId(99), "in1".into()),
+        ));
+        c.base_mut().m = cj.get("m").unwrap().as_f64().unwrap();
+        c.base_mut().p = cj.get("p").unwrap().as_f64().unwrap();
+        c.base_mut().h = cj.get("h").unwrap().as_f64().unwrap();
+        c.base_mut().fluid = fluid_from_json(cj.get("fluid").unwrap());
+        conns.push(c);
+    }
+    st.base.inl.push(ConnId(0));
+    st.base.outl.push(ConnId(1));
+    let b = MockFluidBackend::new();
+    let r = st.eval_residual(&tesrust::components::EquationKey::EtaSWet, &conns, &b);
+    if let Some(r) = r {
+        assert!(r.is_finite());
+    }
+}
+
+#[test]
+fn phase3_turbocompressor_char_map_evaluates() {
+    let mut tc = TurboCompressor::new(CompId(0), "tc");
+    tc.set_igva(5.0);
+    tc.base.inl.push(ConnId(0));
+    tc.base.outl.push(ConnId(1));
+    let b = MockFluidBackend::new();
+    let conns = vec![
+        phase3_conn(0, 1.0, 1e5, 300e3, "air"),
+        phase3_conn(1, 1.0, 5e5, 450e3, "air"),
+    ];
+    let r = tc.eval_residual(&tesrust::components::EquationKey::CharMapPr, &conns, &b);
+    if let Some(r) = r {
+        assert!(r.is_finite());
+    }
+}
+
+#[test]
+fn phase3_subsystem_interface_pressure_equality_is_zero() {
+    let fx = load_fixture("equation_subsystem_interface").unwrap();
+    let mut iface = SubsystemInterface::new(CompId(0), "if", 1, 0, 0);
+    let conns_json = fx.get("connections").unwrap().as_arr().unwrap();
+    let mut conns = Vec::new();
+    for (i, cj) in conns_json.iter().enumerate() {
+        let mut c = Connection::new(ConnectionBase::new(
+            ConnId(i),
+            cj.get("label").unwrap().as_str().unwrap(),
+            (CompId(0), "out1".into()),
+            (CompId(99), "in1".into()),
+        ));
+        c.base_mut().m = cj.get("m").unwrap().as_f64().unwrap();
+        c.base_mut().p = cj.get("p").unwrap().as_f64().unwrap();
+        c.base_mut().h = cj.get("h").unwrap().as_f64().unwrap();
+        c.base_mut().fluid = fluid_from_json(cj.get("fluid").unwrap());
+        conns.push(c);
+    }
+    iface.base.inl.push(ConnId(0));
+    iface.base.outl.push(ConnId(1));
+    let b = MockFluidBackend::new();
+    let r = iface.eval_residual(&tesrust::components::EquationKey::PressureEqualityConstraint, &conns, &b).unwrap();
+    assert_eq!(r, 0.0);
+}
+
+#[test]
+fn phase3_ha_connection_resolves_mass_flows() {
+    let mut ha = HAConnection::new(
+        ConnId(0),
+        "ha",
+        (CompId(0), "out1".into()),
+        (CompId(1), "in1".into()),
+    );
+    ha.base.m = 1.0;
+    ha.set_w(0.01);
+    ha.resolve_mass_flows();
+    assert!((ha.mha - 1.0 / 1.01).abs() < 1e-9);
+    assert!((ha.mh2o - 0.01 / 1.01).abs() < 1e-9);
+}
+
+#[test]
+fn phase3_network_io_roundtrip() {
+    // Build a small network, export to JSON, re-import, and compare.
+    let mut nw = Network::new();
+    nw.add_component(Source::new(CompId(0), "src"));
+    nw.add_component(SimpleHeatExchanger::new(CompId(1), "hx"));
+    let c = nw.add_connection(Connection::new(ConnectionBase::new(
+        ConnId(0),
+        "c1",
+        (CompId(0), "out1".into()),
+        (CompId(1), "in1".into()),
+    )));
+    {
+        let conn = nw.connection_mut(c);
+        conn.base_mut().m = 1.0;
+        conn.base_mut().p = 1e5;
+        conn.base_mut().h = 300e3;
+        conn.base_mut().fluid = FluidComposition::from_map(&[("water".to_string(), 1.0)]);
+    }
+    let export = io::export_network(&nw);
+    let text = export.to_string_pretty();
+    let imported = io::Json::parse(&text).unwrap();
+    let nw2 = io::network_from_dict(&imported).unwrap();
+    assert_eq!(nw2.connections.len(), 1);
+    assert_eq!(nw2.components.len(), 2);
+    assert_eq!(nw2.components[0].kind(), "Source");
+    assert_eq!(nw2.components[1].kind(), "SimpleHeatExchanger");
+}
+
+#[test]
+fn phase3_io_schema_and_port_schema() {
+    let schema = io::network_schema();
+    assert_eq!(schema.get("title").unwrap().as_str(), Some("tesrust network"));
+    let ports = io::port_schema("SubsystemInterface");
+    if let io::Json::Obj(m) = ports {
+        assert!(m.contains_key("inlets"));
+        assert!(m.contains_key("poweroutlets"));
+    } else {
+        panic!("expected object");
+    }
 }

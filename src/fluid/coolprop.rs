@@ -109,6 +109,17 @@ extern "C" {
         output: *mut c_char,
         n: c_int,
     ) -> c_long;
+
+    /// Humid-air property lookup: `HAPropsSI(Output, N1, P1, N2, P2, N3, P3)`.
+    fn ha_props_si(
+        output: *const c_char,
+        n1: *const c_char,
+        p1: f64,
+        n2: *const c_char,
+        p2: f64,
+        n3: *const c_char,
+        p3: f64,
+    ) -> f64;
 }
 
 /// The CoolProp-backed fluid backend.
@@ -201,6 +212,43 @@ impl CoolPropBackend {
             )));
         }
         Ok(v)
+    }
+
+    /// One-shot `HAPropsSI` call (humid-air properties, three input pairs).
+    fn ha_props_si_raw(
+        &self,
+        output: &str,
+        n1: &str,
+        p1: f64,
+        n2: &str,
+        p2: f64,
+        n3: &str,
+        p3: f64,
+    ) -> Result<f64> {
+        let o = CString::new(output).map_err(|_| TESPyError::Network("bad output".into()))?;
+        let a = CString::new(n1).map_err(|_| TESPyError::Network("bad n1".into()))?;
+        let b = CString::new(n2).map_err(|_| TESPyError::Network("bad n2".into()))?;
+        let c = CString::new(n3).map_err(|_| TESPyError::Network("bad n3".into()))?;
+        let v = unsafe { HAPropsSI(o.as_ptr(), a.as_ptr(), p1, b.as_ptr(), p2, c.as_ptr(), p3) };
+        if v.is_nan() || v.is_infinite() {
+            return Err(TESPyError::Network(format!(
+                "HAPropsSI({output},{n1},{p1},{n2},{p2},{n3},{p3}) returned {v}"
+            )));
+        }
+        Ok(v)
+    }
+
+    /// Read the chemical formula string of a fluid (e.g. `{C}_{1}{H}_{4}`).
+    fn fluid_formula_raw(&self, fluid: &str) -> Result<String> {
+        let f = CString::new(fluid).map_err(|_| TESPyError::Network("bad fluid".into()))?;
+        let p = CString::new("formula").map_err(|_| TESPyError::Network("bad param".into()))?;
+        let mut buf = [0 as c_char; 256];
+        let n = unsafe { get_fluid_param_string(f.as_ptr(), p.as_ptr(), buf.as_mut_ptr(), 256) };
+        if n <= 0 {
+            return Err(TESPyError::Network(format!("no formula for {fluid}")));
+        }
+        let s = unsafe { CStr::from_ptr(buf.as_ptr()) }.to_string_lossy().into_owned();
+        Ok(s)
     }
 
     /// Update a (mixed) AbstractState and read the common outputs, converting
@@ -388,6 +436,23 @@ impl FluidBackend for CoolPropBackend {
 
     fn cp_pt(&self, fluid: &str, p: f64, t: f64) -> Result<f64> {
         self.props_si("cpmass", "P", p, "T", t, fluid)
+    }
+
+    fn ha_props_si(
+        &self,
+        output: &str,
+        n1: &str,
+        p1: f64,
+        n2: &str,
+        p2: f64,
+        n3: &str,
+        p3: f64,
+    ) -> Result<f64> {
+        self.ha_props_si_raw(output, n1, p1, n2, p2, n3, p3)
+    }
+
+    fn fluid_formula(&self, fluid: &str) -> Result<String> {
+        self.fluid_formula_raw(fluid)
     }
 
     fn s_ph(        &self, fluid: &str, p: f64, h: f64) -> Result<f64> {
