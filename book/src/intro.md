@@ -29,7 +29,7 @@
 
 ## Différences architecturales idiomatiques Rust
 
-Pour rester sûr mémoire, rapide et maintenable en s'appuyant sur des crates Rust éprouvées (`nalgebra`, `nalgebra-sparse`, `petgraph`, `serde`, `serde_json`, `csv`, `thiserror`), `tesrust` applique trois adaptations par rapport à la version Python :
+Pour rester sûr mémoire, rapide et maintenable en s'appuyant sur des crates Rust éprouvées (`nalgebra`, `nalgebra-sparse`, `rsparse`, `petgraph`, `serde`, `serde_json`, `csv`, `thiserror`), `tesrust` applique trois adaptations par rapport à la version Python :
 
 - **Composition au lieu de l'héritage** : chaque composant embarque une structure `ComponentBase` (ports, paramètres, identifiant) et implémente le trait `Component`.
 - **Graphe indexé par handles** : `Network` détient les composants et connexions dans des `Vec`, référencés par `CompId(usize)` et `ConnId(usize)`.

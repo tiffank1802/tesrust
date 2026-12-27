@@ -161,6 +161,30 @@ impl Component for Valve {
         }
     }
 
+    fn eval_jacobian_row(
+        &self,
+        key: &EquationKey,
+        _conns: &[Connection],
+        _backend: &dyn FluidBackend,
+    ) -> Option<super::base::AnalyticJacobianRow> {
+        use crate::units::Quantity;
+        let i = self.base.inlet()?;
+        let o = self.base.outlet()?;
+        match key {
+            EquationKey::MassFlowEquality => {
+                Some((vec![(i, Quantity::MassFlow, 1.0), (o, Quantity::MassFlow, -1.0)], None))
+            }
+            EquationKey::EnergyBalance => {
+                Some((vec![(i, Quantity::Enthalpy, -1.0), (o, Quantity::Enthalpy, 1.0)], None))
+            }
+            EquationKey::PressureRatio => {
+                let pr = self.pr?;
+                Some((vec![(i, Quantity::Pressure, -pr), (o, Quantity::Pressure, 1.0)], None))
+            }
+            _ => None,
+        }
+    }
+
     fn dependents(
         &self,
         key: &EquationKey,

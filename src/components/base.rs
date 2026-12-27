@@ -86,6 +86,13 @@ pub enum CompVar {
     Heat,
 }
 
+/// Analytic partial derivatives of a single scalar equation row:
+/// `(connection partials [(ConnId, Quantity, df/dx)], optional component partial (CompVar, df/dvar))`.
+pub type AnalyticJacobianRow = (
+    Vec<(ConnId, crate::units::Quantity, f64)>,
+    Option<(CompVar, f64)>,
+);
+
 /// The equation interface the solver uses.
 ///
 /// A component provides a list of equations (via [`Component::equations`]);
@@ -138,6 +145,20 @@ pub trait Component {
         backend: &dyn crate::fluid::FluidBackend,
     ) -> Vec<f64> {
         self.eval_residual(key, conns, backend).into_iter().collect()
+    }
+
+    /// Optional analytic partial derivatives for a scalar equation `key`.
+    ///
+    /// Returning `Some((conn_partials, comp_partial))` lets the sparse Newton
+    /// solver populate exact Jacobian entries without finite-difference
+    /// residual perturbations. Defaults to `None` (finite-difference fallback).
+    fn eval_jacobian_row(
+        &self,
+        _key: &EquationKey,
+        _conns: &[crate::connections::Connection],
+        _backend: &dyn crate::fluid::FluidBackend,
+    ) -> Option<AnalyticJacobianRow> {
+        None
     }
 
     /// The connection-state dependents of the equation identified by `key`,

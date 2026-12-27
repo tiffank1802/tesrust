@@ -93,6 +93,26 @@ impl Component for CycleCloser {
         }
     }
 
+    fn eval_jacobian_row(
+        &self,
+        key: &EquationKey,
+        _conns: &[Connection],
+        _backend: &dyn FluidBackend,
+    ) -> Option<super::base::AnalyticJacobianRow> {
+        use crate::units::Quantity;
+        let i = self.base.inlet()?;
+        let o = self.base.outlet()?;
+        match key {
+            EquationKey::EnergyBalance => {
+                Some((vec![(i, Quantity::Enthalpy, -1.0), (o, Quantity::Enthalpy, 1.0)], None))
+            }
+            EquationKey::PressureRatio => {
+                Some((vec![(i, Quantity::Pressure, -1.0), (o, Quantity::Pressure, 1.0)], None))
+            }
+            _ => None,
+        }
+    }
+
     fn dependents(
         &self,
         key: &EquationKey,

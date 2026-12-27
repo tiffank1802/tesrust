@@ -55,7 +55,9 @@ pub use pump::Pump;
 pub use reactors::{FuelCell, WaterElectrolyzer};
 pub use sectioned::{lmtd_per_section, MovingBoundaryHeatExchanger, SectionedHeatExchanger};
 pub use solar::{ParabolicTrough, SolarCollector, SolarParams};
-pub use sorption::{Absorber, Desorber};
+pub use sorption::{
+    libr_h2o_h, libr_h2o_p_sat, libr_h2o_t_sat, libr_h2o_xi_from_pt, Absorber, Desorber,
+};
 pub use simple_heat_exchanger::SimpleHeatExchanger;
 pub use turbine::Turbine;
 pub use turbomachinery::{SteamTurbine, TurboCompressor};

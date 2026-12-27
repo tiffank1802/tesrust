@@ -648,6 +648,34 @@ impl Network {
         println!("{}", self.format_results());
     }
 
+    /// Fraction of active component equations in this network that provide
+    /// exact analytic Jacobian rows via [`Component::eval_jacobian_row`].
+    pub fn analytic_jacobian_fraction(&mut self) -> Result<f64> {
+        self.check_topology()?;
+        let comp_refs: Vec<&dyn Component> = self.components.iter().map(|c| c.as_ref()).collect();
+        let graph = StructureGraph::build(&comp_refs, &self.connections);
+        let mut total = 0usize;
+        let mut analytic = 0usize;
+        for eq in &graph.equations {
+            let comp = comp_refs[eq.comp];
+            if comp.dependents(&eq.key).is_empty() {
+                continue;
+            }
+            total += 1;
+            if comp
+                .eval_jacobian_row(&eq.key, &self.connections, self.backend.as_ref())
+                .is_some()
+            {
+                analytic += 1;
+            }
+        }
+        Ok(if total == 0 {
+            1.0
+        } else {
+            analytic as f64 / total as f64
+        })
+    }
+
     /// Solve the network (`"design"` or `"offdesign"`).
     ///
     /// Pipeline:
@@ -1384,17 +1412,122 @@ impl Network {
             }
             let scales: Vec<f64> = x.iter().map(|v| v.abs().max(1.0)).collect();
             let mut jac = super::sparse::SparseMatrix::new(n, n);
-            let mut xp = x.clone();
-            for j in 0..n {
-                let h = 1e-6 * scales[j];
-                let orig = xp[j];
-                xp[j] = orig + h;
-                let fp = eval(self, &xp);
-                xp[j] = orig;
-                for i in 0..n {
-                    let d = (fp[i] - fval[i]) / h * scales[j];
-                    if d.abs() > 1e-18 {
-                        jac.insert(i, j, d);
+
+            // Hybrid assembly: populate exact analytic rows first (0 extra residual
+            // evaluations), and mark remaining rows for sparse finite differences.
+            let mut row_is_analytic = vec![false; n];
+            let mut row_idx = 0usize;
+            {
+                let comp_refs: Vec<&dyn Component> =
+                    self.components.iter().map(|c| c.as_ref()).collect();
+                for (eq_idx, (eq, &active)) in
+                    graph.equations.iter().zip(active_eqs.iter()).enumerate()
+                {
+                    if !active {
+                        continue;
+                    }
+                    let width = eq_widths[eq_idx];
+                    if width == 1 {
+                        if let Some((conn_partials, comp_partial)) = comp_refs[eq.comp]
+                            .eval_jacobian_row(&eq.key, &self.connections, self.backend.as_ref())
+                        {
+                            for (cid, qty, deriv) in conn_partials {
+                                if let Some(col) = free_vars
+                                    .iter()
+                                    .position(|fv| *fv == FreeVar::Conn(cid, qty))
+                                {
+                                    let val = deriv * scales[col];
+                                    if val.abs() > 1e-18 {
+                                        jac.insert(row_idx, col, jac.get(row_idx, col) + val);
+                                    }
+                                }
+                            }
+                            if let Some((cvar, deriv)) = comp_partial {
+                                if let Some(col) = free_vars
+                                    .iter()
+                                    .position(|fv| *fv == FreeVar::Comp(CompId(eq.comp), cvar))
+                                {
+                                    let val = deriv * scales[col];
+                                    if val.abs() > 1e-18 {
+                                        jac.insert(row_idx, col, jac.get(row_idx, col) + val);
+                                    }
+                                }
+                            }
+                            row_is_analytic[row_idx] = true;
+                        }
+                    }
+                    row_idx += width;
+                }
+                for ec in energy_couplings {
+                    if let Some(col) = free_vars
+                        .iter()
+                        .position(|fv| *fv == FreeVar::Comp(CompId(ec.comp_idx), ec.var))
+                    {
+                        jac.insert(row_idx, col, scales[col]);
+                    }
+                    let e_fv = match ec.var {
+                        crate::components::CompVar::Power => FreeVar::PowerConn(ec.energy_conn_idx),
+                        crate::components::CompVar::Heat => FreeVar::HeatConn(ec.energy_conn_idx),
+                    };
+                    if let Some(col) = free_vars.iter().position(|fv| *fv == e_fv) {
+                        let sgn = if ec.is_outlet { 1.0 } else { -1.0 };
+                        jac.insert(row_idx, col, sgn * scales[col]);
+                    }
+                    row_is_analytic[row_idx] = true;
+                    row_idx += 1;
+                }
+                for &cid in unity_fluid_conns {
+                    let nf = self.connection(cid).base().fluid.mass_fractions.len();
+                    for fi in 0..nf {
+                        if let Some(col) = free_vars
+                            .iter()
+                            .position(|fv| *fv == FreeVar::FluidFrac(cid, fi))
+                        {
+                            jac.insert(row_idx, col, scales[col]);
+                        }
+                    }
+                    row_is_analytic[row_idx] = true;
+                    row_idx += 1;
+                }
+                for (target, r) in live_refs {
+                    if matches!(
+                        r.quantity,
+                        Quantity::MassFlow | Quantity::Pressure | Quantity::Enthalpy
+                    ) {
+                        if let Some(col) = free_vars
+                            .iter()
+                            .position(|fv| *fv == FreeVar::Conn(*target, r.quantity))
+                        {
+                            jac.insert(row_idx, col, scales[col]);
+                        }
+                        if let Some(col) = free_vars
+                            .iter()
+                            .position(|fv| *fv == FreeVar::Conn(r.obj, r.quantity))
+                        {
+                            jac.insert(row_idx, col, -r.factor * scales[col]);
+                        }
+                        row_is_analytic[row_idx] = true;
+                    }
+                    row_idx += 1;
+                }
+            }
+
+            if row_is_analytic.iter().any(|&a| !a) {
+                let mut xp = x.clone();
+                for j in 0..n {
+                    let h = 1e-6 * scales[j];
+                    let orig = xp[j];
+                    xp[j] = orig + h;
+                    let fp = eval(self, &xp);
+                    xp[j] = orig;
+                    for i in 0..n {
+                        if row_is_analytic[i] {
+                            continue;
+                        }
+                        let d = (fp[i] - fval[i]) / h * scales[j];
+                        if d.abs() > 1e-18 {
+                            jac.insert(i, j, d);
+                        }
                     }
                 }
             }

@@ -1,12 +1,12 @@
-//! Sparse matrix (`nalgebra-sparse` CSR/COO interop), sparse linear solver,
-//! and analytic-Jacobian Newton solver.
+//! Sparse matrix (`nalgebra-sparse` CSR/COO interop), CSparse sparse LU solver
+//! (`rsparse`), and analytic-Jacobian Newton solver.
 //!
-//! Uses row-major [`BTreeMap`] adjacency storage for direct sparse Gaussian
-//! elimination and converts seamlessly to/from `nalgebra_sparse::CsrMatrix` for
-//! matrix–vector products and external sparse linear algebra interop.
+//! Uses row-major [`BTreeMap`] adjacency storage for O(nnz) assembly,
+//! converts to `nalgebra_sparse::CsrMatrix` for sparse matrix–vector products,
+//! and solves `A·x = b` via `rsparse::lusol` (Tim Davis's CSparse algorithm
+//! with AMD fill-reducing ordering and partial pivoting).
 
 use std::collections::BTreeMap;
-use std::ops::Bound;
 
 use super::newton::NewtonOutcome;
 
@@ -128,11 +128,10 @@ impl SparseMatrix {
         dense
     }
 
-    /// Solve the linear system `A · x = rhs` by sparse Gaussian elimination with
-    /// partial pivoting.
+    /// Solve the linear system `A · x = rhs` by sparse LU factorization with
+    /// AMD fill-reducing ordering and partial pivoting via `rsparse::lusol`
+    /// (CSparse).
     ///
-    /// Operates directly on the per-row [`BTreeMap`] storage so zero entries are
-    /// never stored or multiplied during elimination or back substitution.
     /// Returns `None` if dimensions mismatch or the matrix is singular.
     pub fn solve_sparse(&self, rhs: &[f64]) -> Option<Vec<f64>> {
         let n = rhs.len();
@@ -142,70 +141,34 @@ impl SparseMatrix {
         if n == 0 {
             return Some(Vec::new());
         }
-
-        let mut a = self.rows_data.clone();
-        let mut b = rhs.to_vec();
-
-        for col in 0..n {
-            // Partial pivoting: select the row in col..n with largest |a[r][col]|.
-            let mut pivot = col;
-            let mut max_val = a[col].get(&col).copied().unwrap_or(0.0).abs();
-            for (r, row) in a.iter().enumerate().skip(col + 1) {
-                if let Some(&val) = row.get(&col) {
-                    let av = val.abs();
-                    if av > max_val {
-                        max_val = av;
-                        pivot = r;
-                    }
-                }
-            }
-            if max_val < 1e-14 || max_val.is_nan() {
-                return None;
-            }
-            if pivot != col {
-                a.swap(col, pivot);
-                b.swap(col, pivot);
-            }
-
-            let pivot_val = a[col].get(&col).copied()?;
-            let pivot_entries: Vec<(usize, f64)> = a[col]
-                .range((Bound::Excluded(col), Bound::Unbounded))
-                .map(|(&c, &v)| (c, v))
-                .collect();
-            let pivot_b = b[col];
-
-            // Eliminate below using only non-zero entries of row `r` and pivot row.
-            for r in col + 1..n {
-                let Some(row_col_val) = a[r].remove(&col) else {
-                    continue;
-                };
-                if row_col_val == 0.0 {
-                    continue;
-                }
-                let factor = row_col_val / pivot_val;
-                for &(c, pv) in &pivot_entries {
-                    let new_val = a[r].get(&c).copied().unwrap_or(0.0) - factor * pv;
-                    if new_val == 0.0 {
-                        a[r].remove(&c);
-                    } else {
-                        a[r].insert(c, new_val);
-                    }
-                }
-                b[r] -= factor * pivot_b;
-            }
+        // Reject structurally empty rows quickly.
+        if self.rows_data.iter().any(BTreeMap::is_empty) {
+            return None;
         }
 
-        // Sparse back substitution.
-        let mut x = vec![0.0f64; n];
-        for i in (0..n).rev() {
-            let diag = a[i].get(&i).copied()?;
-            let mut sum = b[i];
-            for (&c, &v) in a[i].range((Bound::Excluded(i), Bound::Unbounded)) {
-                sum -= v * x[c];
+        let mut trpl = rsparse::data::Trpl {
+            m: n,
+            n,
+            p: Vec::with_capacity(self.nnz()),
+            i: Vec::with_capacity(self.nnz()),
+            x: Vec::with_capacity(self.nnz()),
+        };
+        for (r, row) in self.rows_data.iter().enumerate() {
+            for (&c, &val) in row {
+                if val.is_nan() {
+                    return None;
+                }
+                trpl.append(r, c, val);
             }
-            x[i] = sum / diag;
         }
-        Some(x)
+        let sprs = trpl.to_sprs();
+        let mut x = rhs.to_vec();
+        rsparse::lusol(&sprs, &mut x, 2, 1.0).ok()?;
+        if x.iter().all(|v| v.is_finite()) {
+            Some(x)
+        } else {
+            None
+        }
     }
 
     /// Scale columns in place: `A[:, j] *= scales[j]`.

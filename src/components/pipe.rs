@@ -305,6 +305,37 @@ impl Component for Pipe {
         }
     }
 
+    fn eval_jacobian_row(
+        &self,
+        key: &EquationKey,
+        conns: &[Connection],
+        _backend: &dyn FluidBackend,
+    ) -> Option<super::base::AnalyticJacobianRow> {
+        use crate::units::Quantity;
+        let i = self.base.inlet()?;
+        let o = self.base.outlet()?;
+        let ci = conns[i.0].base();
+        let co = conns[o.0].base();
+        match key {
+            EquationKey::MassFlowEquality => {
+                Some((vec![(i, Quantity::MassFlow, 1.0), (o, Quantity::MassFlow, -1.0)], None))
+            }
+            EquationKey::EnergyBalance => Some((
+                vec![
+                    (i, Quantity::MassFlow, -(co.h - ci.h)),
+                    (i, Quantity::Enthalpy, ci.m),
+                    (o, Quantity::Enthalpy, -ci.m),
+                ],
+                Some((CompVar::Heat, 1.0)),
+            )),
+            EquationKey::PressureRatio => {
+                let pr = self.pr?;
+                Some((vec![(i, Quantity::Pressure, -pr), (o, Quantity::Pressure, 1.0)], None))
+            }
+            _ => None,
+        }
+    }
+
     fn dependents(
         &self,
         key: &EquationKey,

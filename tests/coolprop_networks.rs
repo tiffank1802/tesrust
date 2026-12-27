@@ -1439,3 +1439,162 @@ fn cycle2_coolprop_if97_full_rankine_cross_check_and_coolprop_prefixes() {
     let ph_fg = cp.phase_mix_ph(&flue, &x, 1e5, h_fg, MixingRule::FORCED_GAS).unwrap();
     assert!(s_fg.is_finite() && v_fg > 1.0 && ph_fg == tesrust::fluid::Phase::Gas);
 }
+
+#[test]
+fn cycle3_analytic_rsparse_rankine_libr_vle_and_network_optimization() {
+    use std::collections::HashMap;
+    use tesrust::components::{
+        libr_h2o_h, libr_h2o_p_sat, Absorber, CompVar, SimpleHeatExchanger, Turbine,
+    };
+    use tesrust::exergy::{analyze_exergy, ReferenceState};
+    use tesrust::fluid::IF97Backend;
+    use tesrust::optimization::{Bounds, OptimizationModel, OptimizationProblem};
+
+    // 1. Analytic Jacobian + rsparse CSparse LU on full IF97 Rankine cycle
+    let mut nw = Network::with_backend(Box::new(IF97Backend::new()));
+    let s = nw.add_component(Source::new(CompId(0), "s"));
+    let pu = nw.add_component(Pump::new(CompId(1), "pu"));
+    let sg = nw.add_component(SimpleHeatExchanger::new(CompId(2), "boiler"));
+    let tb = nw.add_component(Turbine::new(CompId(3), "turb"));
+    let k = nw.add_component(Sink::new(CompId(4), "k"));
+    let water = FluidComposition::from_map(&[("water".into(), 1.0)]);
+
+    let mut c0 = Connection::new(ConnectionBase::new(ConnId(0), "c0", (s, "out1".into()), (pu, "in1".into())));
+    c0.set_m(2.0); c0.set_p(10_000.0); c0.set_t(313.15); c0.base_mut().fluid = water.clone();
+    let mut c1 = Connection::new(ConnectionBase::new(ConnId(1), "c1", (pu, "out1".into()), (sg, "in1".into())));
+    c1.set_p(5_000_000.0); c1.base_mut().fluid = water.clone();
+    let mut c2 = Connection::new(ConnectionBase::new(ConnId(2), "c2", (sg, "out1".into()), (tb, "in1".into())));
+    c2.set_t(773.15); c2.base_mut().fluid = water.clone();
+    let mut c3 = Connection::new(ConnectionBase::new(ConnId(3), "c3", (tb, "out1".into()), (k, "in1".into())));
+    c3.set_p(10_000.0); c3.base_mut().fluid = water;
+    for c in [c0, c1, c2, c3] {
+        nw.add_connection(c);
+    }
+    nw.components[1].as_any_mut().downcast_mut::<Pump>().unwrap().set_eta_s(0.80);
+    nw.components[2].as_any_mut().downcast_mut::<SimpleHeatExchanger>().unwrap().set_pr(1.0);
+    nw.components[3].as_any_mut().downcast_mut::<Turbine>().unwrap().set_eta_s(0.85);
+
+    let frac = nw.analytic_jacobian_fraction().unwrap();
+    assert!(frac >= 0.70, "expected >=70% analytic Jacobian coverage, got {frac}");
+    assert_eq!(nw.solve_sparse("design").unwrap(), Status::Success);
+
+    // Exergy report on IF97 Rankine: e_t + e_m == e_ph, Fuel/Product & Carnot boiler exergy
+    let ex = analyze_exergy(&nw, ReferenceState::default());
+    for ce in &ex.connections {
+        assert!((ce.e_t + ce.e_m - ce.e_ph).abs() < 1e-4, "e_t+e_m != e_ph on {}", ce.label);
+    }
+    let turb_ex = ex.components.iter().find(|c| c.kind == "Turbine").unwrap();
+    assert!(turb_ex.e_f > turb_ex.e_p && turb_ex.e_d > 0.0);
+    assert!(turb_ex.epsilon > 0.80 && turb_ex.epsilon < 0.95);
+
+    // 2. Absorber using Pátek–Klomfar (2006) LiBr–H2O equilibrium enthalpy inside Network::solve()
+    let p_abs = libr_h2o_p_sat(313.15, 0.55).unwrap();
+    let mut nw_abs = Network::new();
+    let sv = nw_abs.add_component(Source::new(CompId(0), "vap"));
+    let ss = nw_abs.add_component(Source::new(CompId(1), "strong"));
+    let ab = nw_abs.add_component(Absorber::new(CompId(2), "abs"));
+    let kw = nw_abs.add_component(Sink::new(CompId(3), "weak"));
+
+    let mut v_in = Connection::new(ConnectionBase::new(ConnId(0), "v", (sv, "out1".into()), (ab, "in1".into())));
+    v_in.set_m(0.05); v_in.set_p(p_abs); v_in.set_h(2_514_000.0);
+    v_in.base_mut().fluid = FluidComposition::from_map(&[("LiBr".into(), 0.0), ("water".into(), 1.0)]);
+
+    let mut s_in = Connection::new(ConnectionBase::new(ConnId(1), "s", (ss, "out1".into()), (ab, "in2".into())));
+    s_in.set_p(p_abs); s_in.set_h(libr_h2o_h(333.15, 0.60).unwrap());
+    s_in.base_mut().fluid = FluidComposition::from_map(&[("LiBr".into(), 0.60), ("water".into(), 0.40)]);
+
+    let mut w_out = Connection::new(ConnectionBase::new(ConnId(2), "w", (ab, "out1".into()), (kw, "in1".into())));
+    w_out.base_mut().fluid = FluidComposition::from_map(&[("LiBr".into(), 0.55), ("water".into(), 0.45)]);
+    nw_abs.add_connection(v_in); nw_abs.add_connection(s_in); nw_abs.add_connection(w_out);
+    nw_abs.components[2].as_any_mut().downcast_mut::<Absorber>().unwrap().set_equilibrium_t(313.15);
+
+    assert_eq!(nw_abs.solve("design").unwrap(), Status::Success);
+    let h_expected = libr_h2o_h(313.15, 0.55).unwrap();
+    assert!((nw_abs.connection(ConnId(2)).base().h - h_expected).abs() < 1e-3);
+    assert!(nw_abs.components[2].comp_var_value(CompVar::Heat) < -100_000.0);
+
+    // 3. Built-in bounded optimizer (`optimize_bounded`) maximizing Rankine thermal efficiency over boiler pressure
+    struct RankineOpt { eta_th: f64 }
+    impl OptimizationModel for RankineOpt {
+        fn solve(&mut self, vars: &HashMap<String, f64>) {
+            let p_boil = vars["p_boil"];
+            let mut nw = Network::with_backend(Box::new(IF97Backend::new()));
+            let s = nw.add_component(Source::new(CompId(0), "s"));
+            let pu = nw.add_component(Pump::new(CompId(1), "pu"));
+            let sg = nw.add_component(SimpleHeatExchanger::new(CompId(2), "sg"));
+            let tb = nw.add_component(Turbine::new(CompId(3), "tb"));
+            let k = nw.add_component(Sink::new(CompId(4), "k"));
+            let fl = FluidComposition::from_map(&[("water".into(), 1.0)]);
+            let mut c0 = Connection::new(ConnectionBase::new(ConnId(0), "c0", (s, "out1".into()), (pu, "in1".into())));
+            c0.set_m(1.0); c0.set_p(10_000.0); c0.set_t(313.15); c0.base_mut().fluid = fl.clone();
+            let mut c1 = Connection::new(ConnectionBase::new(ConnId(1), "c1", (pu, "out1".into()), (sg, "in1".into())));
+            c1.set_p(p_boil); c1.base_mut().fluid = fl.clone();
+            let mut c2 = Connection::new(ConnectionBase::new(ConnId(2), "c2", (sg, "out1".into()), (tb, "in1".into())));
+            c2.set_t(773.15); c2.base_mut().fluid = fl.clone();
+            let mut c3 = Connection::new(ConnectionBase::new(ConnId(3), "c3", (tb, "out1".into()), (k, "in1".into())));
+            c3.set_p(10_000.0); c3.base_mut().fluid = fl;
+            for c in [c0, c1, c2, c3] { nw.add_connection(c); }
+            nw.components[1].as_any_mut().downcast_mut::<Pump>().unwrap().set_eta_s(0.8);
+            nw.components[2].as_any_mut().downcast_mut::<SimpleHeatExchanger>().unwrap().set_pr(1.0);
+            nw.components[3].as_any_mut().downcast_mut::<Turbine>().unwrap().set_eta_s(0.85);
+            if nw.solve("design").unwrap_or(Status::NonConvergence) == Status::Success {
+                let p_net = -nw.components[3].comp_var_value(CompVar::Power)
+                    - nw.components[1].comp_var_value(CompVar::Power);
+                let q_in = nw.components[2].comp_var_value(CompVar::Heat);
+                self.eta_th = p_net / q_in;
+            } else {
+                self.eta_th = f64::NAN;
+            }
+        }
+        fn objectives(&self, _: &[String]) -> Vec<f64> { vec![self.eta_th] }
+        fn kpis(&self, _: &[String]) -> Vec<f64> { vec![] }
+        fn parameter(&self, _: &str) -> f64 { self.eta_th }
+    }
+
+    let mut prob = OptimizationProblem::new(Box::new(RankineOpt { eta_th: 0.0 }));
+    prob.add_variable("p_boil", Bounds::new(1_000_000.0, 10_000_000.0));
+    prob.set_objective(vec!["eta_th".into()], vec![false]); // maximize efficiency
+    let opt = prob.optimize_bounded(40);
+    assert!(opt.feasible && opt.best_x[0] > 8_000_000.0, "opt p_boil={:?}", opt.best_x);
+}
+
+#[cfg(feature = "coolprop")]
+#[test]
+fn cycle3_coolprop_combustion_chemical_exergy_report() {
+    use tesrust::components::CombustionChamber;
+    use tesrust::exergy::{analyze_exergy, ReferenceState};
+    use tesrust::fluid::{CoolPropBackend, FluidBackend, MixingRule};
+
+    let backend = CoolPropBackend::new();
+    let h_air = backend.h_mix_pt(&["N2", "O2"], &[0.767, 0.233], 1e5, 300.0, MixingRule::FORCED_GAS).unwrap();
+    let h_ch4 = backend.h_mix_pt(&["CH4"], &[1.0], 1e5, 300.0, MixingRule::FORCED_GAS).unwrap();
+
+    let mut nw = Network::with_backend(Box::new(backend));
+    let sa = nw.add_component(Source::new(CompId(0), "air"));
+    let sf = nw.add_component(Source::new(CompId(1), "fuel"));
+    let cc = nw.add_component(CombustionChamber::new(CompId(2), "cc"));
+    let kf = nw.add_component(Sink::new(CompId(3), "flue"));
+
+    let mut c_air = Connection::new(ConnectionBase::new(ConnId(0), "air", (sa, "out1".into()), (cc, "in1".into())));
+    c_air.set_p(1e5); c_air.set_h(h_air);
+    c_air.base_mut().fluid = FluidComposition::from_map(&[("N2".into(), 0.767), ("O2".into(), 0.233)]);
+    let mut c_fuel = Connection::new(ConnectionBase::new(ConnId(1), "fuel", (sf, "out1".into()), (cc, "in2".into())));
+    c_fuel.set_m(0.05); c_fuel.set_p(1e5); c_fuel.set_h(h_ch4);
+    c_fuel.base_mut().fluid = FluidComposition::from_map(&[("CH4".into(), 1.0)]);
+    let mut c_fg = Connection::new(ConnectionBase::new(ConnId(2), "flue", (cc, "out1".into()), (kf, "in1".into())));
+    c_fg.set_p(1e5);
+    c_fg.base_mut().fluid = FluidComposition::from_map(&[
+        ("N2".into(), f64::NAN), ("O2".into(), f64::NAN), ("CO2".into(), f64::NAN),
+        ("H2O".into(), f64::NAN), ("CH4".into(), f64::NAN),
+    ]);
+    nw.add_connection(c_air); nw.add_connection(c_fuel); nw.add_connection(c_fg);
+    nw.components[2].as_any_mut().downcast_mut::<CombustionChamber>().unwrap().set_lamb(2.0);
+    assert_eq!(nw.solve("design").unwrap(), Status::Success);
+
+    let ex = analyze_exergy(&nw, ReferenceState::default());
+    // Fuel chemical exergy ~ 0.05 kg/s * 51.8 MJ/kg ≈ 2.59 MW
+    let fuel_ex = &ex.connections[1];
+    assert!(fuel_ex.e_dot_ch > 2_400_000.0 && fuel_ex.e_dot_ch < 2_800_000.0, "fuel E_ch={}", fuel_ex.e_dot_ch);
+    let cc_ex = ex.components.iter().find(|c| c.kind == "CombustionChamber").unwrap();
+    assert!(cc_ex.e_d > 0.0 && cc_ex.epsilon > 0.5 && cc_ex.epsilon < 0.9, "cc_ex={cc_ex:?}");
+}
