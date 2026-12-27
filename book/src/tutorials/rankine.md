@@ -24,11 +24,11 @@ use tesrust::components::{
 };
 use tesrust::connections::{ConnId, Connection, ConnectionBase};
 use tesrust::data::FluidComposition;
-use tesrust::fluid::CoolPropBackend;
 use tesrust::solver::{Network, Status};
 
 fn main() {
-    let mut nw = Network::with_backend(Box::new(CoolPropBackend::new()));
+    // Fonctionne aussi en Rust pur sans CoolProp avec Network::if97() !
+    let mut nw = Network::coolprop();
     let pu  = nw.add_component(Pump::new(CompId(0), "pump"));
     let sg  = nw.add_component(SimpleHeatExchanger::new(CompId(1), "steam_gen"));
     let tb  = nw.add_component(Turbine::new(CompId(2), "turbine"));

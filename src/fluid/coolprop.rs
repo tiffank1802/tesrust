@@ -725,10 +725,20 @@ impl FluidBackend for CoolPropBackend {
         h: f64,
         rule: MixingRule,
     ) -> Result<Phase> {
+        if fluids.is_empty() || fluids.len() != x.len() {
+            return Err(TESPyError::Network(
+                "CoolPropBackend: invalid mixture composition".into(),
+            ));
+        }
         if fluids.len() == 1 {
             return self.phase_ph(fluids[0], p, h);
         }
         if matches!(rule, MixingRule::IDEAL | MixingRule::FORCED_GAS) {
+            for (f, &xi) in fluids.iter().zip(x.iter()) {
+                if xi > 1e-12 {
+                    self.molar_mass_kgmol(f)?;
+                }
+            }
             return Ok(Phase::Gas);
         }
         if let Ok((t, _, _, _, _, _)) = self.update_common(fluids, x, "PH", p, h) {
@@ -744,7 +754,10 @@ impl FluidBackend for CoolPropBackend {
                     Ok(Phase::TwoPhase)
                 };
             }
+            return Ok(Phase::Gas);
         }
+        // Fallback validation: verify all active components exist in CoolProp.
+        let _ = self.t_mix_ph(fluids, x, p, h, MixingRule::IDEAL)?;
         Ok(Phase::Gas)
     }
 
@@ -798,6 +811,34 @@ mod tests {
         // Water at 1 bar, 298.15 K: enthalpy should be a positive, finite value.
         let h = b.h_pt("water", 101325.0, 298.15).unwrap();
         assert!(h.is_finite() && h > 0.0);
+    }
+
+    #[test]
+    #[cfg(feature = "coolprop")]
+    fn coolprop_unsupported_fluid_returns_err() {
+        let b = CoolPropBackend::new();
+        let u = "unobtainium_xyz";
+        assert!(b.h_pt(u, 1e5, 300.0).is_err());
+        assert!(b.t_ph(u, 1e5, 1e5).is_err());
+        assert!(b.s_ph(u, 1e5, 1e5).is_err());
+        assert!(b.h_pq(u, 1e5, 0.5).is_err());
+        assert!(b.cp_pt(u, 1e5, 300.0).is_err());
+        assert!(b.rho_pt(u, 1e5, 1e5).is_err());
+        assert!(b.viscosity_ph(u, 1e5, 1e5).is_err());
+        assert!(b.phase_ph(u, 1e5, 1e5).is_err());
+        assert!(b.t_dew(u, 1e5).is_err());
+        assert!(b.t_bubble(u, 1e5).is_err());
+        assert!(b.isentropic(u, 1e5, 1e5, 2e5, MixingRule::IDEAL_COND).is_err());
+        assert!(b.fluid_formula(u).is_err());
+        assert!(b.h_mix_pt(&[u], &[1.0], 1e5, 300.0, MixingRule::IDEAL).is_err());
+        assert!(b.t_mix_ph(&[u], &[1.0], 1e5, 1e5, MixingRule::IDEAL).is_err());
+        assert!(b.s_mix_ph(&[u], &[1.0], 1e5, 1e5, MixingRule::IDEAL).is_err());
+        assert!(b.v_mix_ph(&[u], &[1.0], 1e5, 1e5, MixingRule::IDEAL).is_err());
+        assert!(b.phase_mix_ph(&[u, "water"], &[0.5, 0.5], 1e5, 1e5, MixingRule::IDEAL).is_err());
+        assert!(b.phase_mix_ph(&[u, "water"], &[0.5, 0.5], 1e5, 1e5, MixingRule::IDEAL_COND).is_err());
+        assert!(b.t_dew_mix(&[u], &[1.0], 1e5, MixingRule::IDEAL_COND).is_err());
+        assert!(b.t_bubble_mix(&[u], &[1.0], 1e5, MixingRule::IDEAL_COND).is_err());
+        assert_eq!(b.molar_mass(u), 0.0);
     }
 
     #[test]

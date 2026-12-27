@@ -10,15 +10,19 @@ Un `Network` stocke :
 - `components: Vec<Box<dyn Component>>` — tous les composants du circuit (indexés par `CompId`),
 - `connections: Vec<Connection>` — toutes les liaisons fluides entre ports (indexées par `ConnId`),
 - `refs: Vec<(ConnId, Ref)>` — références design/offdesign,
-- `backend: Box<dyn FluidBackend>` — backend thermodynamique (`MockFluidBackend` par défaut, ou `CoolPropBackend`),
+- `backend: Box<dyn FluidBackend>` — backend thermodynamique explicite (`IF97Backend`, `IncompressibleBackend`, `CoolPropBackend` ou `MockFluidBackend`),
 - `status: Status` — code de sortie de la dernière résolution.
 
 ### Constructeurs et méthodes principales
 
 | Méthode | Description |
 |---|---|
-| `Network::new()` | Crée un réseau avec `MockFluidBackend` |
-| `Network::with_backend(Box<dyn FluidBackend>)` | Crée un réseau avec un backend personnalisé (ex. `CoolPropBackend::new()`) |
+| `Network::if97()` | Crée un réseau avec `IF97Backend` (eau/vapeur IAPWS-IF97 Régions 1, 2 & 4 uniquement) |
+| `Network::incompressible()` | Crée un réseau avec `IncompressibleBackend` (`water`, `MEG-40%`, `MPG-40%`, `TherminolVP1`) |
+| `Network::coolprop()` | Crée un réseau avec `CoolPropBackend` (requiert `--features coolprop`) |
+| `Network::mock()` | Crée un réseau avec `MockFluidBackend` (gaz parfait analytique — tests uniquement) |
+| `Network::with_backend(Box<dyn FluidBackend>)` | Crée un réseau avec un backend personnalisé |
+| `Network::new()` *(déprécié en 0.2)* | Alias déprécié de `Network::mock()` (`Default` retiré pour éviter un mock silencieux) |
 | `add_component(comp)` | Ajoute un composant typé et retourne son `CompId` |
 | `add_boxed_component(Box<dyn Component>)` | Ajoute un composant dynamique (utilisé par l'import JSON) |
 | `add_connection(conn)` | Enregistre la connexion et lie automatiquement les ports `in*` / `out*` des composants |
@@ -70,8 +74,10 @@ L'appel à `nw.solve("design")` exécute 6 étapes dans l'ordre exact de TESPy :
 | `export_network(&nw)` | `nw.export()` | Produit un `Json` structuré (`meta`, `Network`, `Component`, `Connection`) avec `component_order` préservant l'ordre d'insertion |
 | `save_json(&nw, Some("out.json"))` | `nw.save()` | Sérialise le réseau en JSON formaté et l'écrit optionnellement sur disque |
 | `save_csv(&nw, "results.csv")` | `nw.save_csv()` | Exporte le tableau des connexions `(label, m, p, h, T)` en CSV |
-| `network_from_dict(&json)` | `Network.from_dict()` | Reconstruit un `Network` complet à partir d'un objet `Json` |
+| `network_from_dict(&json)` | `Network.from_dict()` | Reconstruit un `Network` (restaure `Network.backend` si présent, sinon `MockFluidBackend`) |
+| `network_from_dict_with_backend(&json, backend)` | — | Reconstruit un `Network` avec un backend thermodynamique explicite |
 | `network_from_json("model.json")` | `Network.from_json()` | Lit un fichier JSON et reconstruit le `Network` |
+| `network_from_json_with_backend("model.json", backend)` | — | Lit un fichier JSON et force un backend explicite |
 | `network_schema()` | `tools/schema.py` | Retourne le JSON Schema du format d'export réseau |
 | `port_schema("HeatExchanger")` | `Component.port_schema()` | Retourne le schéma des ports d'entrée/sortie d'une classe de composant |
 

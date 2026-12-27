@@ -638,7 +638,7 @@ mod tests {
 
     #[test]
     fn mermaid_dot_and_svg_diagrams_render() {
-        let mut nw = Network::new();
+        let mut nw = Network::mock();
         let src = nw.add_component(Source::new(CompId(0), "src"));
         let snk = nw.add_component(Sink::new(CompId(1), "snk"));
         let pu = nw.add_component(Pump::new(CompId(2), "pump"));

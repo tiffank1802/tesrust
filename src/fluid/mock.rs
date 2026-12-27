@@ -258,6 +258,11 @@ impl FluidBackend for MockFluidBackend {
         Ok(d.t_ref)
     }
 
+    fn fluid_formula(&self, fluid: &str) -> Result<String> {
+        let _ = self.data(fluid)?;
+        Ok(fluid.to_string())
+    }
+
     fn h_mix_pt(
         &self,
         fluids: &[&str],
@@ -266,6 +271,11 @@ impl FluidBackend for MockFluidBackend {
         t: f64,
         _rule: MixingRule,
     ) -> Result<f64> {
+        if fluids.is_empty() || fluids.len() != x.len() {
+            return Err(crate::error::TESPyError::Network(
+                "MockFluidBackend: invalid mixture composition".into(),
+            ));
+        }
         // Mass-weighted mixture enthalpy.
         let mut h = 0.0;
         let mut sum = 0.0;
@@ -288,9 +298,12 @@ impl FluidBackend for MockFluidBackend {
         h: f64,
         _rule: MixingRule,
     ) -> Result<f64> {
-        // Invert the mass-weighted mixture enthalpy by a few Newton steps.
-        // For an ideal mixture, c_p_mix = sum(x_i * cp_i); t = t_ref + h/cp_mix
-        // only holds when all fluids share t_ref. We use a bisection.
+        if fluids.is_empty() || fluids.len() != x.len() {
+            return Err(crate::error::TESPyError::Network(
+                "MockFluidBackend: invalid mixture composition".into(),
+            ));
+        }
+        // Invert the mass-weighted mixture enthalpy by bisection.
         let mut lo = 1.0;
         let mut hi = 5000.0;
         for _ in 0..200 {
@@ -341,12 +354,20 @@ impl FluidBackend for MockFluidBackend {
 
     fn phase_mix_ph(
         &self,
-        _fluids: &[&str],
-        _x: &[f64],
+        fluids: &[&str],
+        x: &[f64],
         _p: f64,
         _h: f64,
         _rule: MixingRule,
     ) -> Result<Phase> {
+        if fluids.is_empty() || fluids.len() != x.len() {
+            return Err(crate::error::TESPyError::Network(
+                "MockFluidBackend: invalid mixture composition".into(),
+            ));
+        }
+        for name in fluids {
+            let _ = self.data(name)?;
+        }
         Ok(Phase::Gas)
     }
 
@@ -355,20 +376,17 @@ impl FluidBackend for MockFluidBackend {
         fluids: &[&str],
         x: &[f64],
         p: f64,
-        rule: MixingRule,
+        _rule: MixingRule,
     ) -> Result<f64> {
-        let _ = (fluids, x, p);
-        self.t_dew(fluids.first().copied().unwrap_or("water"), p).map_err(|e| match e {
-            crate::error::TESPyError::Network(m) => crate::error::TESPyError::Network(m),
-            other => other,
-        })?;
-        self.t_dew(fluids.first().copied().unwrap_or("water"), p)
-            .or_else(|_| self.t_dew("water", p))
-            .map_err(|_| crate::error::TESPyError::Network("no fluid".into()))
-            .map(|t| {
-                let _ = rule;
-                t
-            })
+        if fluids.is_empty() || fluids.len() != x.len() {
+            return Err(crate::error::TESPyError::Network(
+                "MockFluidBackend: invalid mixture composition".into(),
+            ));
+        }
+        for name in fluids {
+            let _ = self.data(name)?;
+        }
+        self.t_dew(fluids[0], p)
     }
 
     fn t_bubble_mix(
@@ -376,10 +394,17 @@ impl FluidBackend for MockFluidBackend {
         fluids: &[&str],
         x: &[f64],
         p: f64,
-        rule: MixingRule,
+        _rule: MixingRule,
     ) -> Result<f64> {
-        let _ = (fluids, x, p, rule);
-        self.t_bubble("water", p)
+        if fluids.is_empty() || fluids.len() != x.len() {
+            return Err(crate::error::TESPyError::Network(
+                "MockFluidBackend: invalid mixture composition".into(),
+            ));
+        }
+        for name in fluids {
+            let _ = self.data(name)?;
+        }
+        self.t_bubble(fluids[0], p)
     }
 
     fn isentropic(
@@ -477,5 +502,31 @@ mod tests {
         );
         assert_eq!(b.molar_mass("custom"), 28.0);
         assert_eq!(b.name(), "mock");
+    }
+
+    #[test]
+    fn unsupported_fluid_returns_err() {
+        let b = MockFluidBackend::new();
+        let u = "unobtainium";
+        assert!(b.h_pt(u, 1e5, 300.0).is_err());
+        assert!(b.t_ph(u, 1e5, 1e5).is_err());
+        assert!(b.s_ph(u, 1e5, 1e5).is_err());
+        assert!(b.h_pq(u, 1e5, 0.5).is_err());
+        assert!(b.cp_pt(u, 1e5, 300.0).is_err());
+        assert!(b.rho_pt(u, 1e5, 1e5).is_err());
+        assert!(b.viscosity_ph(u, 1e5, 1e5).is_err());
+        assert!(b.phase_ph(u, 1e5, 1e5).is_err());
+        assert!(b.t_dew(u, 1e5).is_err());
+        assert!(b.t_bubble(u, 1e5).is_err());
+        assert!(b.isentropic(u, 1e5, 1e5, 2e5, MixingRule::IDEAL).is_err());
+        assert!(b.fluid_formula(u).is_err());
+        assert!(b.h_mix_pt(&[u], &[1.0], 1e5, 300.0, MixingRule::IDEAL).is_err());
+        assert!(b.t_mix_ph(&[u], &[1.0], 1e5, 1e5, MixingRule::IDEAL).is_err());
+        assert!(b.s_mix_ph(&[u], &[1.0], 1e5, 1e5, MixingRule::IDEAL).is_err());
+        assert!(b.v_mix_ph(&[u], &[1.0], 1e5, 1e5, MixingRule::IDEAL).is_err());
+        assert!(b.phase_mix_ph(&[u], &[1.0], 1e5, 1e5, MixingRule::IDEAL).is_err());
+        assert!(b.t_dew_mix(&[u], &[1.0], 1e5, MixingRule::IDEAL).is_err());
+        assert!(b.t_bubble_mix(&[u], &[1.0], 1e5, MixingRule::IDEAL).is_err());
+        assert_eq!(b.molar_mass(u), 0.0);
     }
 }

@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use crate::components::{CompId, CompVar, Ejector, Pump, Sink, Source};
 use crate::connections::{ConnId, Connection, ConnectionBase};
 use crate::data::FluidComposition;
-use crate::fluid::MockFluidBackend;
+use crate::fluid::IF97Backend;
 use crate::solver::Network;
 
 thread_local! {
@@ -65,7 +65,7 @@ pub extern "C" fn wasm_run_pump(
     t_c: f64,
     eta_s: f64,
 ) -> usize {
-    let mut nw = Network::new();
+    let mut nw = Network::if97();
     let src = nw.add_component(Source::new(CompId(0), "src"));
     let snk = nw.add_component(Sink::new(CompId(1), "snk"));
     let pu = nw.add_component(Pump::new(CompId(2), "pump"));
@@ -186,7 +186,7 @@ pub extern "C" fn wasm_run_ejector(
     w: f64,
     eta: f64,
 ) -> usize {
-    let backend = MockFluidBackend::new();
+    let backend = IF97Backend::new();
     let fl = FluidComposition::from_map(&[("water".into(), 1.0)]);
 
     let mut c_m = Connection::new(ConnectionBase::new(

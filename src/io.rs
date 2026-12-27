@@ -151,6 +151,10 @@ pub fn export_network(network: &Network) -> Json {
     // Network
     let mut nw = BTreeMap::new();
     nw.insert(
+        "backend".to_string(),
+        Json::Str(network.backend.name().to_string()),
+    );
+    nw.insert(
         "num_conns".to_string(),
         Json::Num(network.connections.len() as f64),
     );
@@ -828,9 +832,58 @@ fn quantity_from_str(s: &str) -> Result<Quantity, String> {
     }
 }
 
+fn backend_from_name(name: &str) -> Result<Box<dyn crate::fluid::FluidBackend>, String> {
+    match name {
+        "IF97" | "if97" => Ok(Box::new(crate::fluid::IF97Backend::new())),
+        "incompressible" => Ok(Box::new(crate::fluid::IncompressibleBackend::new())),
+        "mock" => Ok(Box::new(crate::fluid::MockFluidBackend::new())),
+        "coolprop" => {
+            #[cfg(feature = "coolprop")]
+            {
+                Ok(Box::new(crate::fluid::CoolPropBackend::new()))
+            }
+            #[cfg(not(feature = "coolprop"))]
+            {
+                Err(
+                    "JSON specifies backend 'coolprop' which requires the `coolprop` feature; \
+                     use network_from_dict_with_backend(...) to supply a different backend"
+                        .to_string(),
+                )
+            }
+        }
+        other => Err(format!(
+            "unknown backend '{other}' in JSON; use network_from_dict_with_backend(...)"
+        )),
+    }
+}
+
 /// Reconstruct a network from an exported JSON object.
+///
+/// If `"Network"."backend"` is present in the JSON (`"IF97"`, `"incompressible"`,
+/// `"coolprop"`, or `"mock"`), that backend is instantiated automatically.
+/// Legacy JSON payloads that omit `"Network"."backend"` fall back to
+/// [`MockFluidBackend`](crate::fluid::MockFluidBackend); prefer
+/// [`network_from_dict_with_backend`] whenever you want to enforce an explicit
+/// backend.
 pub fn network_from_dict(data: &Json) -> Result<Network, String> {
-    let mut network = Network::new();
+    let backend: Box<dyn crate::fluid::FluidBackend> = match data
+        .get("Network")
+        .and_then(|n| n.get("backend"))
+        .and_then(|b| b.as_str())
+    {
+        Some(name) => backend_from_name(name)?,
+        None => Box::new(crate::fluid::MockFluidBackend::new()),
+    };
+    network_from_dict_with_backend(data, backend)
+}
+
+/// Reconstruct a network from an exported JSON object using an explicit
+/// [`FluidBackend`](crate::fluid::FluidBackend).
+pub fn network_from_dict_with_backend(
+    data: &Json,
+    backend: Box<dyn crate::fluid::FluidBackend>,
+) -> Result<Network, String> {
+    let mut network = Network::with_backend(backend);
     let comps_json = data.get("Component").ok_or("missing Component")?;
     let conns_json = data.get("Connection").ok_or("missing Connection")?;
 
@@ -2068,11 +2121,27 @@ pub fn save_json(network: &Network, json_file_path: Option<&str>) -> Result<Stri
 }
 
 /// Load a network from a JSON file path.
+///
+/// Respects `"Network"."backend"` when present and falls back to
+/// [`MockFluidBackend`](crate::fluid::MockFluidBackend) for legacy files.
+/// Prefer [`network_from_json_with_backend`] to specify a backend explicitly.
 pub fn network_from_json(json_file_path: &str) -> Result<Network, String> {
     let text =
         std::fs::read_to_string(json_file_path).map_err(|e| format!("read {json_file_path}: {e}"))?;
     let data = Json::parse(&text)?;
     network_from_dict(&data)
+}
+
+/// Load a network from a JSON file path using an explicit
+/// [`FluidBackend`](crate::fluid::FluidBackend).
+pub fn network_from_json_with_backend(
+    json_file_path: &str,
+    backend: Box<dyn crate::fluid::FluidBackend>,
+) -> Result<Network, String> {
+    let text =
+        std::fs::read_to_string(json_file_path).map_err(|e| format!("read {json_file_path}: {e}"))?;
+    let data = Json::parse(&text)?;
+    network_from_dict_with_backend(&data, backend)
 }
 
 /// The CSV of connection results (label + m, p, h, T if available), written
@@ -2112,7 +2181,7 @@ mod tests {
 
     #[test]
     fn network_export_and_reimport() {
-        let mut nw = Network::new();
+        let mut nw = Network::mock();
         nw.add_component(Source::new(CompId(0), "src"));
         nw.add_component(SimpleHeatExchanger::new(CompId(1), "hx"));
         let c = nw.add_connection(Connection::new(ConnectionBase::new(
@@ -2208,7 +2277,7 @@ mod tests {
     /// `Pump`, `Pipe`, `Valve`, `HeatExchanger`, `Turbine`, `PowerConnection`,
     /// `Generator`, `PowerSink`, `Absorber`, `Ejector`, and `Ref`.
     fn build_full_roundtrip_network() -> Network {
-        let mut nw = Network::new();
+        let mut nw = Network::mock();
         let water = FluidComposition::from_map(&[("water".into(), 1.0)]);
 
         // --- Branch 1: Source -> Pump -> Pipe -> HeatExchanger (hot) -> Valve -> Sink
@@ -2546,7 +2615,7 @@ mod tests {
 
     #[test]
     fn roundtrip_heat_connection_ha_connection_and_ejector_models() {
-        let mut nw = Network::new();
+        let mut nw = Network::mock();
         let hs = nw.add_component(HeatSource::new(CompId(0), "hsrc"));
         let hb = nw.add_component(HeatBus::new(CompId(0), "hbus"));
         let hk = nw.add_component(HeatSink::new(CompId(0), "hsnk"));
@@ -2666,7 +2735,7 @@ mod tests {
             lkf_lin: 2.5,
             lkf_quad: 0.008,
         };
-        let mut nw = Network::new();
+        let mut nw = Network::mock();
         nw.add_component(Source::new(CompId(0), "c_source"));
         nw.add_component(Sink::new(CompId(0), "c_sink"));
         nw.add_component(CycleCloser::new(CompId(0), "c_cycle"));
@@ -2792,5 +2861,42 @@ mod tests {
             .downcast_ref::<Desorber>()
             .unwrap();
         assert_eq!(des2.q, 147_000.0);
+    }
+
+    #[test]
+    fn export_and_import_preserve_explicit_backend() {
+        let mut nw = Network::if97();
+        let src = nw.add_component(Source::new(CompId(0), "src"));
+        let snk = nw.add_component(Sink::new(CompId(1), "snk"));
+        let mut c = Connection::new(ConnectionBase::new(
+            ConnId(0),
+            "c0",
+            (src, "out1".into()),
+            (snk, "in1".into()),
+        ));
+        c.set_m(1.0);
+        c.set_p(1e5);
+        c.set_t(293.15);
+        c.base_mut().fluid = FluidComposition::from_map(&[("water".into(), 1.0)]);
+        nw.add_connection(c);
+
+        let exported = export_network(&nw);
+        assert_eq!(
+            exported
+                .get("Network")
+                .and_then(|n| n.get("backend"))
+                .and_then(|b| b.as_str()),
+            Some("IF97")
+        );
+
+        let restored = network_from_dict(&exported).unwrap();
+        assert_eq!(restored.backend.name(), "IF97");
+
+        let overridden = network_from_dict_with_backend(
+            &exported,
+            Box::new(crate::fluid::IncompressibleBackend::new()),
+        )
+        .unwrap();
+        assert_eq!(overridden.backend.name(), "incompressible");
     }
 }

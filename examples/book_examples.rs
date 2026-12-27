@@ -1,10 +1,11 @@
 //! Runnable documentation examples for the `tesrust` mdBook.
 //!
-//! Run with CoolProp v8.1.0:
+//! Run with CoolProp v8.1.0 (full real-fluid database, including R134a):
 //!   RUSTFLAGS="-L /tmp/CoolProp/build -C link-arg=-Wl,-rpath,/tmp/CoolProp/build" \
 //!     cargo run --example book_examples --features coolprop
 //!
-//! Or dependency-free with MockFluidBackend:
+//! Or pure-Rust (uses `Network::if97()` for all water/steam examples and
+//! `Network::mock()` for the R134a cycle when CoolProp is not enabled):
 //!   cargo run --example book_examples
 
 use std::path::Path;
@@ -18,18 +19,40 @@ use tesrust::data::FluidComposition;
 use tesrust::fluid::FluidBackend;
 use tesrust::solver::{Network, Status};
 
-fn make_network() -> Network {
+fn make_water_network() -> Network {
     #[cfg(feature = "coolprop")]
     {
-        Network::with_backend(Box::new(tesrust::fluid::CoolPropBackend::new()))
+        Network::coolprop()
     }
     #[cfg(not(feature = "coolprop"))]
     {
-        Network::new()
+        Network::if97()
     }
 }
 
-fn make_backend() -> Box<dyn FluidBackend> {
+fn make_r134a_network() -> Network {
+    #[cfg(feature = "coolprop")]
+    {
+        Network::coolprop()
+    }
+    #[cfg(not(feature = "coolprop"))]
+    {
+        Network::mock()
+    }
+}
+
+fn make_water_backend() -> Box<dyn FluidBackend> {
+    #[cfg(feature = "coolprop")]
+    {
+        Box::new(tesrust::fluid::CoolPropBackend::new())
+    }
+    #[cfg(not(feature = "coolprop"))]
+    {
+        Box::new(tesrust::fluid::IF97Backend::new())
+    }
+}
+
+fn make_r134a_backend() -> Box<dyn FluidBackend> {
     #[cfg(feature = "coolprop")]
     {
         Box::new(tesrust::fluid::CoolPropBackend::new())
@@ -43,14 +66,19 @@ fn make_backend() -> Box<dyn FluidBackend> {
 fn main() {
     let assets_dir = Path::new("book/src/assets");
     let _ = std::fs::create_dir_all(assets_dir);
-    let backend = make_backend();
-    println!("Backend actif : {}\n", backend.name());
+    let water_backend = make_water_backend();
+    let r134a_backend = make_r134a_backend();
+    println!(
+        "Backends actifs : eau/vapeur = {}, R134a = {}\n",
+        water_backend.name(),
+        r134a_backend.name()
+    );
 
     // -----------------------------------------------------------------------
     // 1. Source -> Pump -> Sink (water, 1 -> 5 bar, 20 C, eta_s = 0.80)
     // -----------------------------------------------------------------------
     {
-        let mut nw = make_network();
+        let mut nw = make_water_network();
         let src = nw.add_component(Source::new(CompId(0), "src"));
         let pu = nw.add_component(Pump::new(CompId(1), "pump"));
         let snk = nw.add_component(Sink::new(CompId(2), "snk"));
@@ -92,7 +120,7 @@ fn main() {
     // 2. Vapour-Compression Refrigeration Cycle (R134a closed loop)
     // -----------------------------------------------------------------------
     {
-        let mut nw = make_network();
+        let mut nw = make_r134a_network();
         let comp = nw.add_component(Compressor::new(CompId(0), "compressor"));
         let cond = nw.add_component(SimpleHeatExchanger::new(CompId(1), "condenser"));
         let valve = nw.add_component(Valve::new(CompId(2), "valve"));
@@ -148,7 +176,7 @@ fn main() {
         println!("status = {status:?}");
         for id in 0..5 {
             let b = nw.connection(ConnId(id)).base();
-            let t_c = backend
+            let t_c = r134a_backend
                 .t_ph("R134a", b.p, b.h)
                 .map(|st| st.t - 273.15)
                 .unwrap_or(f64::NAN);
@@ -173,7 +201,7 @@ fn main() {
     // 3. Clausius-Rankine Steam Cycle (Pump -> Boiler -> Turbine -> Condenser -> CycleCloser)
     // -----------------------------------------------------------------------
     {
-        let mut nw = make_network();
+        let mut nw = make_water_network();
         let pu = nw.add_component(Pump::new(CompId(0), "pump"));
         let sg = nw.add_component(SimpleHeatExchanger::new(CompId(1), "steam_gen"));
         let tb = nw.add_component(Turbine::new(CompId(2), "turbine"));
@@ -232,7 +260,7 @@ fn main() {
         println!("status = {status:?}");
         for id in 0..5 {
             let b = nw.connection(ConnId(id)).base();
-            let t_c = backend
+            let t_c = water_backend
                 .t_ph("water", b.p, b.h)
                 .map(|st| st.t - 273.15)
                 .unwrap_or(f64::NAN);
@@ -260,8 +288,8 @@ fn main() {
     {
         let p_m = 500_000.0; // 5 bar motive
         let p_s = 100_000.0; // 1 bar suction
-        let h_m = backend.h_pt("water", p_m, 473.15).unwrap(); // 200 C steam
-        let h_s = backend.h_pt("water", p_s, 393.15).unwrap(); // 120 C steam
+        let h_m = water_backend.h_pt("water", p_m, 473.15).unwrap(); // 200 C steam
+        let h_s = water_backend.h_pt("water", p_s, 393.15).unwrap(); // 120 C steam
         let w = 0.40;
         let fl = FluidComposition::from_map(&[("water".into(), 1.0)]);
 
@@ -289,7 +317,7 @@ fn main() {
         ] {
             ej.base.inl = vec![ConnId(0), ConnId(1)];
             ej.base.outl = vec![ConnId(2)];
-            let pt = ej.operating_point(&conns, backend.as_ref()).unwrap();
+            let pt = ej.operating_point(&conns, water_backend.as_ref()).unwrap();
             println!(
                 "  {:<23} | p_out = {:.3} bar | lift = {:.2}x | h_out = {:.2} kJ/kg | 2nd_law = {}",
                 ej.model.id(),
@@ -316,8 +344,8 @@ fn main() {
         c0.set_m(2.0); c0.set_p(200_000.0); c0.set_h(500_000.0);
         let mut c1 = Connection::new(ConnectionBase::new(ConnId(1), "out", (CompId(0), "out1".into()), (CompId(9), "in1".into())));
         c1.set_m(2.0); c1.set_p(190_000.0); c1.set_h(495_000.0);
-        let r_e = pipe.eval_residual(&EquationKey::EnergyBalance, &[c0.clone(), c1.clone()], backend.as_ref()).unwrap();
-        let r_p = pipe.eval_residual(&EquationKey::PressureRatio, &[c0, c1], backend.as_ref()).unwrap();
+        let r_e = pipe.eval_residual(&EquationKey::EnergyBalance, &[c0.clone(), c1.clone()], water_backend.as_ref()).unwrap();
+        let r_p = pipe.eval_residual(&EquationKey::PressureRatio, &[c0, c1], water_backend.as_ref()).unwrap();
         println!("=== [EX5] Vérification de résidus composants ===");
         println!("  Pipe (Q=-10 kW, pr=0.95)          | r_energy = {r_e:.2e} | r_pr = {r_p:.2e}");
 
@@ -332,7 +360,7 @@ fn main() {
             c
         };
         let hx_conns = [mk(0, 1.0, 2e5, 800e3), mk(1, 1.0, 2e5, 600e3), mk(2, 2.0, 2e5, 200e3), mk(3, 2.0, 2e5, 300e3)];
-        let r_hx = hx.eval_residual(&EquationKey::EnergyBalanceConstraints, &hx_conns, backend.as_ref()).unwrap();
+        let r_hx = hx.eval_residual(&EquationKey::EnergyBalanceConstraints, &hx_conns, water_backend.as_ref()).unwrap();
         println!("  HeatExchanger (Q1=-200kW, Q2=+200kW) | r_energy = {r_hx:.2e}");
 
         // Merge: 1 kg/s @ 400 kJ/kg + 3 kg/s @ 200 kJ/kg -> 4 kg/s @ 250 kJ/kg
@@ -340,8 +368,8 @@ fn main() {
         mg.base.inl = vec![ConnId(0), ConnId(1)];
         mg.base.outl = vec![ConnId(2)];
         let mg_conns = [mk(0, 1.0, 2e5, 400e3), mk(1, 3.0, 2e5, 200e3), mk(2, 4.0, 2e5, 250e3)];
-        let r_mg_m = mg.eval_residual(&EquationKey::FluidBalance, &mg_conns, backend.as_ref()).unwrap();
-        let r_mg_e = mg.eval_residual(&EquationKey::EnergyBalanceConstraints, &mg_conns, backend.as_ref()).unwrap();
+        let r_mg_m = mg.eval_residual(&EquationKey::FluidBalance, &mg_conns, water_backend.as_ref()).unwrap();
+        let r_mg_e = mg.eval_residual(&EquationKey::EnergyBalanceConstraints, &mg_conns, water_backend.as_ref()).unwrap();
         println!("  Merge (1+3 -> 4 kg/s, h_out=250kJ/kg)| r_mass   = {r_mg_m:.2e} | r_energy = {r_mg_e:.2e}");
 
         // CombustionChamber mass balance
@@ -349,7 +377,7 @@ fn main() {
         cc.base.inl = vec![ConnId(0), ConnId(1)];
         cc.base.outl = vec![ConnId(2)];
         let cc_conns = [mk(0, 17.2, 1e5, 300e3), mk(1, 1.0, 1e5, 900e3), mk(2, 18.2, 1e5, 3e6)];
-        let r_cc = cc.eval_residual(&EquationKey::MassFlowEquality, &cc_conns, backend.as_ref()).unwrap();
+        let r_cc = cc.eval_residual(&EquationKey::MassFlowEquality, &cc_conns, water_backend.as_ref()).unwrap();
         println!("  CombustionChamber (17.2+1.0 -> 18.2) | r_mass   = {r_cc:.2e}");
     }
 }

@@ -26,11 +26,19 @@ Toute évaluation thermodynamique dans `tesrust` passe par le trait `FluidBacken
 
 ## 2. Backends disponibles
 
-### `MockFluidBackend` (défaut, zéro dépendance)
-Modèle analytique de gaz parfait / liquide incompressible calibré pour `water`, `air`, `R134a`, `H2O`, `H2`, `O2`, `N2`, `CO2`, `CH4` (extensible via `register_fluid(...)`). Idéal pour les tests unitaires, la topologie et les cibles sans C++.
+Tous les backends retournent une erreur explicite (`Err(...)`) lorsqu'un fluide non supporté est demandé.
 
-### `CoolPropBackend` (`--features coolprop`)
-Wrapper FFI *thread-safe* (handles `AbstractState` protégés par `Mutex`, libérés dans `Drop`) appelant l'API C officielle de CoolProp (`PropsSI`, `HAPropsSI`, `AbstractState_factory`, `AbstractState_update_and_common_out`, `get_fluid_param_string`).
+### `IF97Backend` (`Network::if97()`, Rust pur)
+Formulation industrielle officielle IAPWS-IF97 pour l'eau et la vapeur (Région 1 liquide comprimé, Région 2 vapeur surchauffée, Région 4 saturation et frontière B23). Fluides supportés : **`"water"`, `"IF97::Water"`, `"H2O"` uniquement** (insensible à la casse).
+
+### `IncompressibleBackend` (`Network::incompressible()`, Rust pur)
+Corrélations polynomiales pour liquides incompressibles : **`"water"`, `"MEG-40%"`, `"MPG-40%"`, `"TherminolVP1"`** (extensible à l'exécution via `register_fluid(...)`).
+
+### `CoolPropBackend` (`Network::coolprop()`, `--features coolprop`)
+Wrapper FFI *thread-safe* appelant l'API C officielle de CoolProp (`PropsSI`, `HAPropsSI`, `AbstractState_factory`, `AbstractState_update_and_common_out`, `get_fluid_param_string`). Supporte toute la base CoolProp (fluides purs, préfixes `INCOMP::`/`BICUBIC::`/`TTSE::`, mélanges réels et gaz parfaits, air humide).
+
+### `MockFluidBackend` (`Network::mock()`, tests uniquement)
+Modèle analytique de gaz parfait à `c_p` constant pour `"water"`, `"air"`, `"R134a"`, `"H2O"`, `"H2"`, `"O2"`, `"N2"`, `"CO2"`, `"CH4"`. Destiné **exclusivement aux tests unitaires et au prototypage solveur**, non aux calculs physiques réels.
 
 ---
 

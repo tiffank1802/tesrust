@@ -6,7 +6,7 @@ Ajoute `tesrust` dans le `Cargo.toml` de ton projet :
 
 ```toml
 [dependencies]
-tesrust = "0.1"
+tesrust = "0.2"
 ```
 
 Par défaut, la crate compile en Rust pur (sans bibliothèque C externe) en s'appuyant sur des crates matures de l'écosystème (`nalgebra`, `nalgebra-sparse`, `rsparse`, `petgraph`, `serde`, `serde_json`, `csv`, `thiserror`), et inclut trois backends fluides natifs : `IF97Backend` (eau/vapeur IAPWS-IF97 Régions 1, 2 & 4), `IncompressibleBackend` (eau, `MEG-40%`, `MPG-40%`, `TherminolVP1`) et `MockFluidBackend`, ainsi que les corrélations `LiBr–H₂O` (Pátek–Klomfar 2006).
@@ -19,7 +19,7 @@ Pour obtenir la **parité numérique réelle avec TESPy `v0.11.4`** (écarts rel
 
 ```toml
 [dependencies]
-tesrust = { version = "0.1", features = ["coolprop"] }
+tesrust = { version = "0.2", features = ["coolprop"] }
 ```
 
 Cette feature lie dynamiquement la bibliothèque partagée C de CoolProp (`libCoolProp.dylib` sur macOS, `libCoolProp.so` sur Linux, `CoolProp.dll` sur Windows).
@@ -51,14 +51,14 @@ RUSTFLAGS="-L /tmp/CoolProp/build -C link-arg=-Wl,-rpath,/tmp/CoolProp/build" \
 ## 3. Premier réseau minimal (`Source → Pump → Sink`)
 
 ```rust,noplayground
-use tesrust::components::{CompId, Pump, Sink, Source};
+use tesrust::components::{CompId, CompVar, Pump, Sink, Source};
 use tesrust::connections::{ConnId, Connection, ConnectionBase};
 use tesrust::data::FluidComposition;
 use tesrust::solver::{Network, Status};
 
 fn main() {
-    // Utilise Network::with_backend(Box::new(CoolPropBackend::new())) avec --features coolprop
-    let mut nw = Network::new();
+    // Backend eau/vapeur IAPWS-IF97 en Rust pur (ou Network::coolprop() avec --features coolprop)
+    let mut nw = Network::if97();
 
     let src = nw.add_component(Source::new(CompId(0), "src"));
     let snk = nw.add_component(Sink::new(CompId(1), "snk"));
@@ -86,6 +86,17 @@ fn main() {
 
     let status = nw.solve("design").unwrap();
     assert_eq!(status, Status::Success);
-    println!("h_out = {:.2} kJ/kg", nw.connection(ConnId(1)).base().h / 1e3);
+    println!(
+        "h_in = {:.3} kJ/kg | h_out = {:.3} kJ/kg | P_pump = {:.3} W",
+        nw.connection(ConnId(0)).base().h / 1e3,
+        nw.connection(ConnId(1)).base().h / 1e3,
+        nw.components[2].comp_var_value(CompVar::Power),
+    );
 }
 ```
+
+**Sortie vérifiée (`Network::if97()`) :**
+```text
+h_in = 84.012 kJ/kg | h_out = 84.513 kJ/kg | P_pump = 500.853 W
+```
+*(Avec `Network::coolprop()` : `h_in = 84.006 kJ/kg | h_out = 84.507 kJ/kg | P_pump = 500.853 W`.)*

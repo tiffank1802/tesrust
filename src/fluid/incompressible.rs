@@ -287,31 +287,36 @@ impl FluidBackend for IncompressibleBackend {
     }
 
     fn molar_mass(&self, fluid: &str) -> f64 {
-        self.get(fluid).map(|p| p.molar_mass).unwrap_or(18.015268)
+        self.get(fluid).map(|p| p.molar_mass).unwrap_or(0.0)
     }
 
     fn t_min(&self, fluid: &str) -> f64 {
-        self.get(fluid).map(|p| p.t_min).unwrap_or(273.15)
+        self.get(fluid).map(|p| p.t_min).unwrap_or(0.0)
     }
 
     fn t_max(&self, fluid: &str) -> f64 {
-        self.get(fluid).map(|p| p.t_max).unwrap_or(373.15)
+        self.get(fluid).map(|p| p.t_max).unwrap_or(0.0)
     }
 
     fn p_min(&self, fluid: &str) -> f64 {
-        self.get(fluid).map(|p| p.p_min).unwrap_or(1.0e4)
+        self.get(fluid).map(|p| p.p_min).unwrap_or(0.0)
     }
 
     fn p_max(&self, fluid: &str) -> f64 {
-        self.get(fluid).map(|p| p.p_max).unwrap_or(1.0e7)
+        self.get(fluid).map(|p| p.p_max).unwrap_or(0.0)
     }
 
-    fn p_crit(&self, _fluid: &str) -> f64 {
-        1.0e8
+    fn p_crit(&self, fluid: &str) -> f64 {
+        self.get(fluid).map(|_| 1.0e8).unwrap_or(0.0)
     }
 
-    fn t_crit(&self, _fluid: &str) -> f64 {
-        1000.0
+    fn t_crit(&self, fluid: &str) -> f64 {
+        self.get(fluid).map(|_| 1000.0).unwrap_or(0.0)
+    }
+
+    fn fluid_formula(&self, fluid: &str) -> Result<String> {
+        let props = self.get(fluid)?;
+        Ok(props.name)
     }
 
     fn t_ph(&self, fluid: &str, _p: f64, h: f64) -> Result<PropertyBundle> {
@@ -582,5 +587,32 @@ mod tests {
             .unwrap();
         let dh = h_out - h_in;
         assert!((dh - 1002.0).abs() < 5.0, "dh = {dh}");
+    }
+
+    #[test]
+    fn unsupported_fluid_returns_err() {
+        let b = IncompressibleBackend::new();
+        for u in ["R134a", "air", "unobtainium"] {
+            assert!(b.h_pt(u, 1e5, 300.0).is_err());
+            assert!(b.t_ph(u, 1e5, 1e5).is_err());
+            assert!(b.s_ph(u, 1e5, 1e5).is_err());
+            assert!(b.h_pq(u, 1e5, 0.5).is_err());
+            assert!(b.cp_pt(u, 1e5, 300.0).is_err());
+            assert!(b.rho_pt(u, 1e5, 1e5).is_err());
+            assert!(b.viscosity_ph(u, 1e5, 1e5).is_err());
+            assert!(b.phase_ph(u, 1e5, 1e5).is_err());
+            assert!(b.t_dew(u, 1e5).is_err());
+            assert!(b.t_bubble(u, 1e5).is_err());
+            assert!(b.isentropic(u, 1e5, 1e5, 2e5, MixingRule::INCOMPRESSIBLE).is_err());
+            assert!(b.fluid_formula(u).is_err());
+            assert!(b.h_mix_pt(&[u], &[1.0], 1e5, 300.0, MixingRule::INCOMPRESSIBLE).is_err());
+            assert!(b.t_mix_ph(&[u], &[1.0], 1e5, 1e5, MixingRule::INCOMPRESSIBLE).is_err());
+            assert!(b.s_mix_ph(&[u], &[1.0], 1e5, 1e5, MixingRule::INCOMPRESSIBLE).is_err());
+            assert!(b.v_mix_ph(&[u], &[1.0], 1e5, 1e5, MixingRule::INCOMPRESSIBLE).is_err());
+            assert!(b.phase_mix_ph(&[u], &[1.0], 1e5, 1e5, MixingRule::INCOMPRESSIBLE).is_err());
+            assert!(b.t_dew_mix(&[u], &[1.0], 1e5, MixingRule::INCOMPRESSIBLE).is_err());
+            assert!(b.t_bubble_mix(&[u], &[1.0], 1e5, MixingRule::INCOMPRESSIBLE).is_err());
+            assert_eq!(b.molar_mass(u), 0.0);
+        }
     }
 }

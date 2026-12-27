@@ -668,32 +668,65 @@ impl FluidBackend for IF97Backend {
         "IF97"
     }
 
-    fn molar_mass(&self, _fluid: &str) -> f64 {
-        M_WATER
+    fn molar_mass(&self, fluid: &str) -> f64 {
+        if Self::is_supported(fluid) {
+            M_WATER
+        } else {
+            0.0
+        }
     }
 
-    fn t_min(&self, _fluid: &str) -> f64 {
-        T_MIN
+    fn t_min(&self, fluid: &str) -> f64 {
+        if Self::is_supported(fluid) {
+            T_MIN
+        } else {
+            0.0
+        }
     }
 
-    fn t_max(&self, _fluid: &str) -> f64 {
-        T_MAX_R2
+    fn t_max(&self, fluid: &str) -> f64 {
+        if Self::is_supported(fluid) {
+            T_MAX_R2
+        } else {
+            0.0
+        }
     }
 
-    fn p_min(&self, _fluid: &str) -> f64 {
-        P_MIN
+    fn p_min(&self, fluid: &str) -> f64 {
+        if Self::is_supported(fluid) {
+            P_MIN
+        } else {
+            0.0
+        }
     }
 
-    fn p_max(&self, _fluid: &str) -> f64 {
-        P_MAX
+    fn p_max(&self, fluid: &str) -> f64 {
+        if Self::is_supported(fluid) {
+            P_MAX
+        } else {
+            0.0
+        }
     }
 
-    fn p_crit(&self, _fluid: &str) -> f64 {
-        P_CRIT
+    fn p_crit(&self, fluid: &str) -> f64 {
+        if Self::is_supported(fluid) {
+            P_CRIT
+        } else {
+            0.0
+        }
     }
 
-    fn t_crit(&self, _fluid: &str) -> f64 {
-        T_CRIT
+    fn t_crit(&self, fluid: &str) -> f64 {
+        if Self::is_supported(fluid) {
+            T_CRIT
+        } else {
+            0.0
+        }
+    }
+
+    fn fluid_formula(&self, fluid: &str) -> Result<String> {
+        Self::check_fluid(fluid)?;
+        Ok("{H}_{2}{O}_{1}".to_string())
     }
 
     fn h_pt(&self, fluid: &str, p: f64, t: f64) -> Result<f64> {
@@ -1216,5 +1249,32 @@ mod tests {
         assert_eq!(st_mid.phase, Phase::Gas);
         assert!((st_mid.s - st_in.s).abs() < 1e-5);
         assert!(st_mid.t > IF97Backend::tsat_p(10.0e5).unwrap());
+    }
+
+    #[test]
+    fn unsupported_fluid_returns_err() {
+        let b = IF97Backend::new();
+        for u in ["R134a", "air", "methane"] {
+            assert!(b.h_pt(u, 1e5, 300.0).is_err());
+            assert!(b.t_ph(u, 1e5, 1e5).is_err());
+            assert!(b.s_ph(u, 1e5, 1e5).is_err());
+            assert!(b.h_pq(u, 1e5, 0.5).is_err());
+            assert!(b.cp_pt(u, 1e5, 300.0).is_err());
+            assert!(b.rho_pt(u, 1e5, 1e5).is_err());
+            assert!(b.viscosity_ph(u, 1e5, 1e5).is_err());
+            assert!(b.phase_ph(u, 1e5, 1e5).is_err());
+            assert!(b.t_dew(u, 1e5).is_err());
+            assert!(b.t_bubble(u, 1e5).is_err());
+            assert!(b.isentropic(u, 1e5, 1e5, 2e5, MixingRule::IDEAL_COND).is_err());
+            assert!(b.fluid_formula(u).is_err());
+            assert!(b.h_mix_pt(&[u], &[1.0], 1e5, 300.0, MixingRule::IDEAL_COND).is_err());
+            assert!(b.t_mix_ph(&[u], &[1.0], 1e5, 1e5, MixingRule::IDEAL_COND).is_err());
+            assert!(b.s_mix_ph(&[u], &[1.0], 1e5, 1e5, MixingRule::IDEAL_COND).is_err());
+            assert!(b.v_mix_ph(&[u], &[1.0], 1e5, 1e5, MixingRule::IDEAL_COND).is_err());
+            assert!(b.phase_mix_ph(&[u], &[1.0], 1e5, 1e5, MixingRule::IDEAL_COND).is_err());
+            assert!(b.t_dew_mix(&[u], &[1.0], 1e5, MixingRule::IDEAL_COND).is_err());
+            assert!(b.t_bubble_mix(&[u], &[1.0], 1e5, MixingRule::IDEAL_COND).is_err());
+            assert_eq!(b.molar_mass(u), 0.0);
+        }
     }
 }

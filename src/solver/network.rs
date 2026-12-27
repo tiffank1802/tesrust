@@ -16,7 +16,7 @@
 use crate::components::{Component, CompId};
 use crate::connections::{ConnId, Connection, Spec};
 use crate::error::Result;
-use crate::fluid::{FluidBackend, MockFluidBackend};
+use crate::fluid::{FluidBackend, IF97Backend, IncompressibleBackend, MockFluidBackend};
 use crate::units::Quantity;
 
 use super::decompose::{BlockDriver, BlockStatus, DulmageMendelsohn};
@@ -157,15 +157,21 @@ pub struct Network {
 }
 
 impl Network {
-    /// Create an empty network with the default mock backend.
-    pub fn new() -> Self {
+    /// Create an empty network with an explicit [`FluidBackend`].
+    ///
+    /// Prefer one of the named constructors when using a built-in backend:
+    /// - [`Network::if97`] — pure-Rust IAPWS-IF97 water/steam (Regions 1, 2 & 4).
+    /// - [`Network::incompressible`] — pure-Rust incompressible liquid correlations.
+    /// - `Network::coolprop` (requires `--features coolprop`) — CoolProp FFI.
+    /// - [`Network::mock`] — ideal-gas test mock (not physically accurate).
+    pub fn with_backend(backend: Box<dyn FluidBackend>) -> Self {
         Network {
             connections: Vec::new(),
             power_connections: Vec::new(),
             heat_connections: Vec::new(),
             ha_connections: Vec::new(),
             components: Vec::new(),
-            backend: Box::new(MockFluidBackend::new()),
+            backend,
             units: crate::units::Units::default_tespy(),
             status: Status::SetupError,
             refs: Vec::new(),
@@ -179,11 +185,102 @@ impl Network {
         }
     }
 
-    /// Create a network with a specific backend.
-    pub fn with_backend(backend: Box<dyn FluidBackend>) -> Self {
-        let mut nw = Network::new();
-        nw.backend = backend;
-        nw
+    /// Create an empty network backed by the pure-Rust IAPWS-IF97 steam/water
+    /// formulation ([`IF97Backend`], Regions 1, 2 & 4).
+    ///
+    /// Supported fluids: **water only** (`"water"`, `"IF97::Water"`, `"H2O"`,
+    /// case-insensitive). Any other fluid returns an error.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use tesrust::components::{CompId, CompVar, Pump, Sink, Source};
+    /// use tesrust::connections::{ConnId, Connection, ConnectionBase};
+    /// use tesrust::data::FluidComposition;
+    /// use tesrust::solver::{Network, Status};
+    ///
+    /// let mut nw = Network::if97();
+    /// let src = nw.add_component(Source::new(CompId(0), "src"));
+    /// let snk = nw.add_component(Sink::new(CompId(1), "snk"));
+    /// let pu = nw.add_component(Pump::new(CompId(2), "pump"));
+    ///
+    /// let mut inc = Connection::new(ConnectionBase::new(
+    ///     ConnId(0), "inc", (src, "out1".into()), (pu, "in1".into()),
+    /// ));
+    /// inc.set_m(1.0);
+    /// inc.set_p(100_000.0);
+    /// inc.set_t(293.15);
+    /// inc.base_mut().fluid = FluidComposition::from_map(&[("water".into(), 1.0)]);
+    ///
+    /// let mut outg = Connection::new(ConnectionBase::new(
+    ///     ConnId(1), "outg", (pu, "out1".into()), (snk, "in1".into()),
+    /// ));
+    /// outg.set_p(500_000.0);
+    /// outg.base_mut().fluid = FluidComposition::from_map(&[("water".into(), 1.0)]);
+    ///
+    /// nw.add_connection(inc);
+    /// nw.add_connection(outg);
+    /// nw.components[2].as_any_mut().downcast_mut::<Pump>().unwrap().set_eta_s(0.8);
+    ///
+    /// assert_eq!(nw.solve("design").unwrap(), Status::Success);
+    /// let h_in = nw.connection(ConnId(0)).base().h / 1e3;
+    /// let h_out = nw.connection(ConnId(1)).base().h / 1e3;
+    /// let power = nw.components[2].comp_var_value(CompVar::Power);
+    /// assert!((h_in - 84.012).abs() < 1e-2);
+    /// assert!((h_out - 84.513).abs() < 1e-2);
+    /// assert!((power - 500.853).abs() < 1e-2);
+    /// ```
+    pub fn if97() -> Self {
+        Self::with_backend(Box::new(IF97Backend::new()))
+    }
+
+    /// Create an empty network backed by pure-Rust incompressible liquid
+    /// correlations ([`IncompressibleBackend`]).
+    ///
+    /// Built-in fluids: `"water"`, `"MEG-40%"`, `"MPG-40%"`, `"TherminolVP1"`
+    /// (case-insensitive). Additional fluids can be registered on an
+    /// [`IncompressibleBackend`] instance passed to [`Network::with_backend`].
+    /// Unsupported fluids return an error.
+    pub fn incompressible() -> Self {
+        Self::with_backend(Box::new(IncompressibleBackend::new()))
+    }
+
+    /// Create an empty network backed by CoolProp FFI ([`CoolPropBackend`](crate::fluid::CoolPropBackend)).
+    ///
+    /// Supports the full CoolProp fluid database (pure fluids such as
+    /// `"water"`, `"R134a"`, `"air"`, `"CH4"`, `"CO2"`, `"N2"`, `"O2"`, `"H2"`,
+    /// backend prefixes `INCOMP::` / `BICUBIC::` / `TTSE::`, real & ideal-gas
+    /// mixtures, and humid air via `HAPropsSI`). Unsupported fluids return an
+    /// error.
+    #[cfg(feature = "coolprop")]
+    pub fn coolprop() -> Self {
+        Self::with_backend(Box::new(crate::fluid::CoolPropBackend::new()))
+    }
+
+    /// Create an empty network backed by the deterministic ideal-gas
+    /// [`MockFluidBackend`].
+    ///
+    /// Built-in fluids: `"water"`, `"air"`, `"R134a"`, `"H2O"`, `"H2"`,
+    /// `"O2"`, `"N2"`, `"CO2"`, `"CH4"`. This backend models every fluid as a
+    /// constant-`c_p` ideal gas and is intended **only for unit tests and
+    /// solver prototyping**, not for physical simulations.
+    pub fn mock() -> Self {
+        Self::with_backend(Box::new(MockFluidBackend::new()))
+    }
+
+    /// Create an empty network with the ideal-gas [`MockFluidBackend`].
+    ///
+    /// Deprecated since `0.2.0` because its name hides the non-physical mock
+    /// backend. Use [`Network::if97`], [`Network::incompressible`],
+    /// `Network::coolprop` (`--features coolprop`), [`Network::mock`], or
+    /// [`Network::with_backend`] instead.
+    #[deprecated(
+        since = "0.2.0",
+        note = "Network::new() uses the ideal-gas MockFluidBackend; use Network::if97(), Network::coolprop(), Network::incompressible(), Network::mock(), or Network::with_backend(...) instead"
+    )]
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        Self::mock()
     }
 
     /// Add a fluid connection, returning its [`ConnId`].
@@ -1953,6 +2050,33 @@ impl Network {
             }
         }
 
+        // If any connection with a known pressure, non-empty fluid, and a
+        // thermodynamic enthalpy-anchoring spec still has `h = NaN` after
+        // fixed-point presolve, propagate the underlying backend error (e.g.
+        // unsupported fluid for the active backend) instead of failing later
+        // with an opaque solver status.
+        {
+            let backend = self.backend.as_ref();
+            for conn in &self.connections {
+                let b = conn.base();
+                if b.h.is_nan() && b.p.is_finite() {
+                    if let Some(fluid) = b.fluid.fluids.first() {
+                        if b.spec.t {
+                            backend.h_pt(fluid, b.p, b.t_spec)?;
+                        } else if b.spec.x {
+                            backend.h_pq(fluid, b.p, b.x_spec)?;
+                        } else if b.spec.v {
+                            backend.h_from_v_p(fluid, b.p, b.v_spec)?;
+                        } else if b.spec.td_dew {
+                            backend.h_pt(fluid, b.p, b.td_dew_spec)?;
+                        } else if b.spec.td_bubble {
+                            backend.h_pt(fluid, b.p, b.td_bubble_spec)?;
+                        }
+                    }
+                }
+            }
+        }
+
         // 5. Resolve reference specifications (Ref) across m, p, h, T:
         //    - If the source quantity is fixed (`spec`), propagate directly.
         //    - Otherwise keep it as a live Newton equation (`live_refs`).
@@ -2054,12 +2178,6 @@ impl Network {
     }
 }
 
-impl Default for Network {
-    fn default() -> Self {
-        Network::new()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2067,7 +2185,7 @@ mod tests {
     use crate::connections::{Connection, ConnectionBase};
 
     fn build_source_pump_sink() -> Network {
-        let mut nw = Network::new();
+        let mut nw = Network::mock();
         let src = nw.add_component(Source::new(CompId(0), "src"));
         let snk = nw.add_component(Sink::new(CompId(1), "snk"));
         let pu = nw.add_component(Pump::new(CompId(2), "pump"));
@@ -2128,7 +2246,7 @@ mod tests {
         // Validate that the structural graph is built for a multi-component
         // VC cycle (the full solve with component-variable P/Q is next).
         use crate::components::{Compressor, CycleCloser, SimpleHeatExchanger, Valve};
-        let mut nw = Network::new();
+        let mut nw = Network::mock();
         let _cycle = nw.add_component(CycleCloser::new(CompId(0), "cycle"));
         let _comp = nw.add_component(Compressor::new(CompId(1), "compressor"));
         let _cond = nw.add_component(SimpleHeatExchanger::new(CompId(2), "condenser"));
@@ -2149,6 +2267,51 @@ mod tests {
         // 5 components contribute equations; the graph is non-trivial.
         assert!(graph.num_equations() >= 15);
         assert!(graph.num_variables() >= 10);
+    }
+
+    #[test]
+    fn if97_network_rejects_unsupported_fluid_with_error() {
+        let mut nw = Network::if97();
+        let src = nw.add_component(Source::new(CompId(0), "src"));
+        let pu = nw.add_component(Pump::new(CompId(1), "pump"));
+        let snk = nw.add_component(Sink::new(CompId(2), "snk"));
+
+        let fl = crate::data::FluidComposition::from_map(&[("R134a".into(), 1.0)]);
+        let mut inc = Connection::new(ConnectionBase::new(
+            ConnId(0),
+            "inc",
+            (src, "out1".into()),
+            (pu, "in1".into()),
+        ));
+        inc.set_m(1.0);
+        inc.set_p(1e5);
+        inc.set_t(293.15);
+        inc.base_mut().fluid = fl.clone();
+
+        let mut outg = Connection::new(ConnectionBase::new(
+            ConnId(1),
+            "outg",
+            (pu, "out1".into()),
+            (snk, "in1".into()),
+        ));
+        outg.set_p(5e5);
+        outg.base_mut().fluid = fl;
+
+        nw.add_connection(inc);
+        nw.add_connection(outg);
+        nw.components[1]
+            .as_any_mut()
+            .downcast_mut::<Pump>()
+            .unwrap()
+            .set_eta_s(0.8);
+
+        let err = nw
+            .solve("design")
+            .expect_err("IF97 network must reject R134a with an explicit error");
+        assert!(
+            err.to_string().contains("R134a"),
+            "unexpected error message: {err}"
+        );
     }
 }
 

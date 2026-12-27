@@ -1340,7 +1340,7 @@ mod tests {
     use crate::solver::Status;
 
     fn solved_source_pump_sink() -> Network {
-        let mut nw = Network::new();
+        let mut nw = Network::mock();
         let src = nw.add_component(Source::new(CompId(0), "src"));
         let snk = nw.add_component(Sink::new(CompId(1), "snk"));
         let pu = nw.add_component(Pump::new(CompId(2), "pump"));
@@ -1514,7 +1514,7 @@ mod tests {
 
     #[test]
     fn chemical_exergy_fuels_and_ideal_gas_mixing_entropy() {
-        let mut nw = Network::new();
+        let mut nw = Network::mock();
         let src = nw.add_component(Source::new(CompId(0), "src"));
         let snk = nw.add_component(Sink::new(CompId(1), "snk"));
         let ref_state = ReferenceState::default();
@@ -1807,7 +1807,7 @@ mod tests {
         let air = FluidComposition::from_map(&[("air".into(), 1.0)]);
 
         let build_hx = |t_in1: f64, t_out1: f64, t_in2: f64| -> Network {
-            let mut nw = Network::new();
+            let mut nw = Network::mock();
             let s1 = nw.add_component(Source::new(CompId(0), "s1"));
             let s2 = nw.add_component(Source::new(CompId(1), "s2"));
             let hx = nw.add_component(HeatExchanger::new(CompId(2), "hx"));
@@ -1892,7 +1892,7 @@ mod tests {
         let ref_state = ReferenceState::default();
 
         // 1. Adiabatic combustion chamber (CH4 + O2/N2 -> flue gas)
-        let mut nw_cc = Network::new();
+        let mut nw_cc = Network::mock();
         let s_fuel = nw_cc.add_component(Source::new(CompId(0), "fuel_src"));
         let s_air = nw_cc.add_component(Source::new(CompId(1), "air_src"));
         let cc_id = nw_cc.add_component(CombustionChamber::new(CompId(2), "combustor"));
@@ -1963,7 +1963,7 @@ mod tests {
         assert!(cc.epsilon > 0.4 && cc.epsilon < 0.85, "combustion epsilon = {}", cc.epsilon);
 
         // 2. Irreversible mixing in Merge (pure N2 + pure O2 at same T0, p0 -> positive E_D!)
-        let mut nw_m = Network::new();
+        let mut nw_m = Network::mock();
         let s_n2 = nw_m.add_component(Source::new(CompId(0), "s_n2"));
         let s_o2 = nw_m.add_component(Source::new(CompId(1), "s_o2"));
         let mg = nw_m.add_component(Merge::new(CompId(2), "mixer"));
@@ -2010,7 +2010,7 @@ mod tests {
         );
 
         // 3. Generator and Motor energy converters
-        let mut nw_el = Network::new();
+        let mut nw_el = Network::mock();
         let ps = nw_el.add_component(PowerSource::new(CompId(0), "ps"));
         let g_id = nw_el.add_component(Generator::new(CompId(1), "gen"));
         let m_id = nw_el.add_component(Motor::new(CompId(2), "mot"));
@@ -2056,7 +2056,7 @@ mod tests {
         let ref_state = ReferenceState::default();
 
         // 1. Sub-ambient Compressor (200 K -> ~270 K, both < T0 = 298.15 K)
-        let mut nw_c = Network::new();
+        let mut nw_c = Network::mock();
         let s = nw_c.add_component(Source::new(CompId(0), "s"));
         let cp_id = nw_c.add_component(Compressor::new(CompId(1), "comp"));
         let cc_id = nw_c.add_component(CycleCloser::new(CompId(2), "cc"));
@@ -2103,7 +2103,7 @@ mod tests {
         assert_eq!(cc_ex.epsilon, 1.0);
 
         // 2. FuelCell: H2 + O2 -> H2O + electric power (-P > 0) + cooling heat
-        let mut nw_fc = Network::new();
+        let mut nw_fc = Network::mock();
         let s_cw = nw_fc.add_component(Source::new(CompId(0), "s_cw"));
         let s_o2 = nw_fc.add_component(Source::new(CompId(1), "s_o2"));
         let s_h2 = nw_fc.add_component(Source::new(CompId(2), "s_h2"));
@@ -2146,7 +2146,7 @@ mod tests {
         assert!(fc_ex.epsilon > 0.5 && fc_ex.epsilon < 0.85, "fuel cell epsilon = {}", fc_ex.epsilon);
 
         // 3. WaterElectrolyzer: P + H2O -> H2 + O2
-        let mut nw_we = Network::new();
+        let mut nw_we = Network::mock();
         let s_cw2 = nw_we.add_component(Source::new(CompId(0), "s_cw"));
         let s_feed = nw_we.add_component(Source::new(CompId(1), "s_feed"));
         let we_id = nw_we.add_component(WaterElectrolyzer::new(CompId(2), "we"));

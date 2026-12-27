@@ -214,7 +214,7 @@ fn source_pump_sink_fixture_builds_and_solves() {
     let conns = net.get("connections").unwrap().as_obj().unwrap();
     let comps = net.get("components").unwrap().as_obj().unwrap();
 
-    let mut nw = Network::new();
+    let mut nw = Network::mock();
     let src = nw.add_component(Source::new(CompId(0), "src"));
     let snk = nw.add_component(Sink::new(CompId(1), "snk"));
     let pu_id = nw.add_component(Pump::new(CompId(2), "pump"));
@@ -1107,7 +1107,7 @@ fn phase3_ha_connection_resolves_mass_flows() {
 #[test]
 fn phase3_network_io_roundtrip() {
     // Build a small network, export to JSON, re-import, and compare.
-    let mut nw = Network::new();
+    let mut nw = Network::mock();
     nw.add_component(Source::new(CompId(0), "src"));
     nw.add_component(SimpleHeatExchanger::new(CompId(1), "hx"));
     let c = nw.add_connection(Connection::new(ConnectionBase::new(

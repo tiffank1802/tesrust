@@ -27,11 +27,10 @@ use tesrust::components::{
 };
 use tesrust::connections::{ConnId, Connection, ConnectionBase};
 use tesrust::data::FluidComposition;
-use tesrust::fluid::CoolPropBackend;
 use tesrust::solver::{Network, Status};
 
 fn main() {
-    let mut nw = Network::with_backend(Box::new(CoolPropBackend::new()));
+    let mut nw = Network::coolprop();
     let comp  = nw.add_component(Compressor::new(CompId(0), "compressor"));
     let cond  = nw.add_component(SimpleHeatExchanger::new(CompId(1), "condenser"));
     let valve = nw.add_component(Valve::new(CompId(2), "valve"));

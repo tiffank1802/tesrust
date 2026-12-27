@@ -14,19 +14,32 @@ An idiomatic Rust port of [TESPy](https://github.com/oemof/tespy) `v0.11.4` (plu
 
 ```toml
 [dependencies]
-tesrust = "0.1"
+tesrust = "0.2"
 # Or with CoolProp FFI (requires libCoolProp at link time):
-# tesrust = { version = "0.1", features = ["coolprop"] }
+# tesrust = { version = "0.2", features = ["coolprop"] }
 ```
 
+Always choose the fluid backend explicitly when creating a `Network`:
+
+| Constructor | Backend | Supported fluids |
+|---|---|---|
+| `Network::if97()` | `IF97Backend` (pure Rust, IAPWS-IF97 R1/R2/R4) | Water only (`"water"`, `"IF97::Water"`, `"H2O"`) |
+| `Network::incompressible()` | `IncompressibleBackend` (pure Rust) | `"water"`, `"MEG-40%"`, `"MPG-40%"`, `"TherminolVP1"` (+ custom) |
+| `Network::coolprop()` | `CoolPropBackend` (`--features coolprop`) | Full CoolProp database, `INCOMP::`/`BICUBIC::`/`TTSE::`, mixtures, humid air |
+| `Network::mock()` | `MockFluidBackend` (ideal gas — tests only) | `"water"`, `"air"`, `"R134a"`, `"H2O"`, `"H2"`, `"O2"`, `"N2"`, `"CO2"`, `"CH4"` |
+| `Network::with_backend(...)` | Any `Box<dyn FluidBackend>` | Backend-dependent |
+
+> `Network::new()` is deprecated in `0.2.0` because it selects the non-physical ideal-gas `MockFluidBackend`. Unsupported fluids return an `Err` on all backends.
+
 ```rust
-use tesrust::components::{CompId, Pump, Sink, Source};
+use tesrust::components::{CompId, CompVar, Pump, Sink, Source};
 use tesrust::connections::{ConnId, Connection, ConnectionBase};
 use tesrust::data::FluidComposition;
 use tesrust::solver::{Network, Status};
 
 fn main() {
-    let mut nw = Network::new();
+    // Pure-Rust IAPWS-IF97 water/steam backend (use Network::coolprop() for R134a, air, mixtures, ...)
+    let mut nw = Network::if97();
     let src = nw.add_component(Source::new(CompId(0), "src"));
     let snk = nw.add_component(Sink::new(CompId(1), "snk"));
     let pu = nw.add_component(Pump::new(CompId(2), "pump"));
@@ -52,6 +65,10 @@ fn main() {
     }
 
     assert_eq!(nw.solve("design").unwrap(), Status::Success);
+    let h_in = nw.connection(ConnId(0)).base().h / 1e3;   // 84.012 kJ/kg
+    let h_out = nw.connection(ConnId(1)).base().h / 1e3;  // 84.513 kJ/kg
+    let power = nw.components[2].comp_var_value(CompVar::Power); // 500.853 W
+    println!("h_in = {h_in:.3} kJ/kg, h_out = {h_out:.3} kJ/kg, P = {power:.3} W");
 }
 ```
 

@@ -12,7 +12,7 @@ use tesrust::units::Quantity;
 
 #[test]
 fn network_reports_under_determined_status() {
-    let mut nw = Network::new();
+    let mut nw = Network::mock();
     let src = nw.add_component(Source::new(CompId(0), "src"));
     let pu = nw.add_component(Pump::new(CompId(1), "pump"));
     let snk = nw.add_component(Sink::new(CompId(2), "snk"));
@@ -50,7 +50,7 @@ fn network_reports_under_determined_status() {
 
 #[test]
 fn network_reports_over_determined_status() {
-    let mut nw = Network::new();
+    let mut nw = Network::mock();
     let src = nw.add_component(Source::new(CompId(0), "src"));
     let pu = nw.add_component(Pump::new(CompId(1), "pump"));
     let snk = nw.add_component(Sink::new(CompId(2), "snk"));
@@ -93,7 +93,7 @@ fn network_reports_over_determined_status() {
 
 #[test]
 fn network_solve_is_idempotent_and_populates_calc_results() {
-    let mut nw = Network::new();
+    let mut nw = Network::mock();
     let src = nw.add_component(Source::new(CompId(0), "src"));
     let pu = nw.add_component(Pump::new(CompId(1), "pump"));
     let snk = nw.add_component(Sink::new(CompId(2), "snk"));
@@ -146,7 +146,7 @@ fn network_solve_is_idempotent_and_populates_calc_results() {
 
 #[test]
 fn user_defined_equation_solves_inside_network() {
-    let mut nw = Network::new();
+    let mut nw = Network::mock();
     let src = nw.add_component(Source::new(CompId(0), "src"));
     let pu = nw.add_component(Pump::new(CompId(1), "pump"));
     let snk = nw.add_component(Sink::new(CompId(2), "snk"));
@@ -249,7 +249,7 @@ fn coolprop_ejector_models_satisfy_second_law() {
 
 #[test]
 fn design_to_offdesign_and_structural_report() {
-    let mut nw = Network::new();
+    let mut nw = Network::mock();
     let src = nw.add_component(Source::new(CompId(0), "src"));
     let pu = nw.add_component(Pump::new(CompId(1), "pump"));
     let snk = nw.add_component(Sink::new(CompId(2), "snk"));
@@ -311,7 +311,7 @@ fn network_stores_and_wires_power_heat_and_ha_connections() {
     use tesrust::components::{HeatBus, PowerBus};
     use tesrust::connections::{HAConnection, HeatConnection, PowerConnection};
 
-    let mut nw = Network::new();
+    let mut nw = Network::mock();
     let pb = nw.add_component(PowerBus::new(CompId(0), "pbus"));
     let hb = nw.add_component(HeatBus::new(CompId(1), "hbus"));
 
@@ -655,7 +655,7 @@ fn power_connections_bus_motor_generator_and_pump_solve_end_to_end() {
     use tesrust::fluid::IF97Backend;
 
     // 1. Pure electrical network: PowerSource1(600W) + PowerSource2(400W) -> PowerBus -> Generator(0.95) -> PowerSink
-    let mut nw_el = Network::new();
+    let mut nw_el = Network::mock();
     let ps1 = nw_el.add_component(PowerSource::new(CompId(0), "ps1"));
     let ps2 = nw_el.add_component(PowerSource::new(CompId(1), "ps2"));
     let bus = nw_el.add_component(PowerBus::new(CompId(2), "bus"));
@@ -711,7 +711,7 @@ fn power_connections_bus_motor_generator_and_pump_solve_end_to_end() {
 fn merge_free_fluid_composition_solves_end_to_end() {
     use tesrust::components::Merge;
 
-    let mut nw = Network::new();
+    let mut nw = Network::mock();
     let s1 = nw.add_component(Source::new(CompId(0), "n2_src"));
     let s2 = nw.add_component(Source::new(CompId(1), "o2_src"));
     let mg = nw.add_component(Merge::new(CompId(2), "mixer"));
@@ -748,7 +748,7 @@ fn absorber_desorber_and_sparse_solver_solve_networks_end_to_end() {
     use tesrust::fluid::IncompressibleBackend;
 
     // 1. Absorber LiBr-H2O solved end-to-end
-    let mut nw_abs = Network::new();
+    let mut nw_abs = Network::mock();
     let sv = nw_abs.add_component(Source::new(CompId(0), "vap"));
     let ss = nw_abs.add_component(Source::new(CompId(1), "strong"));
     let ab = nw_abs.add_component(Absorber::new(CompId(2), "abs"));
@@ -777,7 +777,7 @@ fn absorber_desorber_and_sparse_solver_solve_networks_end_to_end() {
     assert!((nw_abs.components[2].comp_var_value(CompVar::Heat) - (-137_200.0)).abs() < 1e-3);
 
     // 2. Desorber LiBr-H2O solved end-to-end
-    let mut nw_des = Network::new();
+    let mut nw_des = Network::mock();
     let sw = nw_des.add_component(Source::new(CompId(0), "weak"));
     let de = nw_des.add_component(Desorber::new(CompId(1), "des"));
     let kv = nw_des.add_component(Sink::new(CompId(2), "vap"));
@@ -1062,7 +1062,7 @@ fn coolprop_fuel_cell_electrolyzer_and_turbine_generator_solve_end_to_end() {
 fn cycle1_live_ref_between_unknowns_and_user_defined_variable() {
     use tesrust::components::UserDefinedVariable;
 
-    let mut nw = Network::new();
+    let mut nw = Network::mock();
     let s1 = nw.add_component(Source::new(CompId(0), "s1"));
     let p1 = nw.add_component(Pump::new(CompId(1), "p1"));
     let k1 = nw.add_component(Sink::new(CompId(2), "k1"));
@@ -1489,7 +1489,7 @@ fn cycle3_analytic_rsparse_rankine_libr_vle_and_network_optimization() {
 
     // 2. Absorber using Pátek–Klomfar (2006) LiBr–H2O equilibrium enthalpy inside Network::solve()
     let p_abs = libr_h2o_p_sat(313.15, 0.55).unwrap();
-    let mut nw_abs = Network::new();
+    let mut nw_abs = Network::mock();
     let sv = nw_abs.add_component(Source::new(CompId(0), "vap"));
     let ss = nw_abs.add_component(Source::new(CompId(1), "strong"));
     let ab = nw_abs.add_component(Absorber::new(CompId(2), "abs"));

@@ -894,7 +894,7 @@ mod tests {
 
     #[test]
     fn network_solve_absorber_with_equilibrium_t_out() {
-        let mut nw = Network::new();
+        let mut nw = Network::mock();
         let src_vap = nw.add_component(Source::new(CompId(0), "vapor_src"));
         let src_str = nw.add_component(Source::new(CompId(1), "strong_src"));
         let mut absorber = Absorber::new(CompId(2), "absorber");
@@ -976,7 +976,7 @@ mod tests {
 
     #[test]
     fn network_solve_desorber_with_equilibrium_t_out() {
-        let mut nw = Network::new();
+        let mut nw = Network::mock();
         let src_wk = nw.add_component(Source::new(CompId(0), "weak_src"));
         let mut desorber = Desorber::new(CompId(1), "desorber");
         let t_out = 353.15; // 80 °C strong solution leaving the desorber

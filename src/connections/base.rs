@@ -269,7 +269,14 @@ impl Connection {
     }
 
     /// Resolve the connection's enthalpy from its temperature specification
-    /// using the fluid backend.
+    /// using the ideal-gas [`MockFluidBackend`](crate::fluid::MockFluidBackend).
+    ///
+    /// Deprecated: prefer [`Connection::h_from_t_resolved`] with an explicit
+    /// [`FluidBackend`].
+    #[deprecated(
+        since = "0.2.0",
+        note = "uses the ideal-gas MockFluidBackend; use Connection::h_from_t_resolved(backend, t_si) instead"
+    )]
     pub fn h_from_t(&self, t_si: f64) -> Option<f64> {
         let fluid = self.base.fluid.fluids.first()?;
         let backend = crate::fluid::MockFluidBackend::new();

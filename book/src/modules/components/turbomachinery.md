@@ -27,10 +27,10 @@ Compression d'un fluide liquide (incompressible ou faiblement compressible).
 use tesrust::components::{CompId, CompVar, Pump, Sink, Source};
 use tesrust::connections::{ConnId, Connection, ConnectionBase};
 use tesrust::data::FluidComposition;
-use tesrust::fluid::CoolPropBackend;
 use tesrust::solver::{Network, Status};
 
-let mut nw = Network::with_backend(Box::new(CoolPropBackend::new()));
+// Fonctionne aussi en Rust pur avec Network::if97() (P_pump = 500.853 W)
+let mut nw = Network::coolprop();
 let src = nw.add_component(Source::new(CompId(0), "src"));
 let pu  = nw.add_component(Pump::new(CompId(1), "pump"));
 let snk = nw.add_component(Sink::new(CompId(2), "snk"));

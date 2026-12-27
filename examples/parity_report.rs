@@ -16,7 +16,7 @@ fn main() {
 
     println!("=== 1. Source -> Pump -> Sink (water, 1 bar -> 5 bar, T=20 C, eta_s=0.8) ===");
     {
-        let mut nw = Network::with_backend(Box::new(CoolPropBackend::new()));
+        let mut nw = Network::coolprop();
         let src = nw.add_component(Source::new(CompId(0), "src"));
         let snk = nw.add_component(Sink::new(CompId(1), "snk"));
         let pu_id = nw.add_component(Pump::new(CompId(2), "pump"));
@@ -72,7 +72,7 @@ fn main() {
 
     println!("\n=== 2. Compressor (R134a, 3.6 bar -> 12 bar, eta_s=0.8) ===");
     {
-        let mut nw = Network::with_backend(Box::new(CoolPropBackend::new()));
+        let mut nw = Network::coolprop();
         let src = nw.add_component(Source::new(CompId(0), "src"));
         let snk = nw.add_component(Sink::new(CompId(1), "snk"));
         let cp_id = nw.add_component(Compressor::new(CompId(2), "comp"));
@@ -116,7 +116,7 @@ fn main() {
 
     println!("\n=== 3. Turbine (water steam, 50 bar 500 C -> 1 bar, eta_s=0.85) ===");
     {
-        let mut nw = Network::with_backend(Box::new(CoolPropBackend::new()));
+        let mut nw = Network::coolprop();
         let src = nw.add_component(Source::new(CompId(0), "src"));
         let snk = nw.add_component(Sink::new(CompId(1), "snk"));
         let tb_id = nw.add_component(Turbine::new(CompId(2), "turb"));
@@ -160,7 +160,7 @@ fn main() {
 
     println!("\n=== 4. Valve (R134a, 11.76 bar -> 3.53 bar, isenthalpic) ===");
     {
-        let mut nw = Network::with_backend(Box::new(CoolPropBackend::new()));
+        let mut nw = Network::coolprop();
         let src = nw.add_component(Source::new(CompId(0), "src"));
         let snk = nw.add_component(Sink::new(CompId(1), "snk"));
         let v_id = nw.add_component(Valve::new(CompId(2), "valve"));
@@ -196,7 +196,7 @@ fn main() {
 
     println!("\n=== 5. Vapour-Compression Cycle (vc_design.json, R134a closed loop) ===");
     {
-        let mut nw = Network::with_backend(Box::new(CoolPropBackend::new()));
+        let mut nw = Network::coolprop();
         let cyc = nw.add_component(CycleCloser::new(CompId(0), "cycle"));
         let comp = nw.add_component(Compressor::new(CompId(1), "compressor"));
         let cond = nw.add_component(SimpleHeatExchanger::new(CompId(2), "condenser"));
