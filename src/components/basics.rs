@@ -181,6 +181,7 @@ impl Component for SubsystemInterface {
     fn equation_keys(&self) -> Vec<EquationKey> {
         let mut keys = Vec::new();
         if self.num_inter > 0 {
+            keys.push(EquationKey::MassFlowEquality);
             keys.push(EquationKey::PressureEqualityConstraint);
             keys.push(EquationKey::EnthalpyEqualityConstraint);
         }
@@ -199,6 +200,9 @@ impl Component for SubsystemInterface {
         _backend: &dyn FluidBackend,
     ) -> Option<f64> {
         match key {
+            EquationKey::MassFlowEquality => {
+                Some(Self::pair_residual(&self.fluid_pairs(), conns, |c| c.base().m))
+            }
             EquationKey::PressureEqualityConstraint => {
                 Some(Self::pair_residual(&self.fluid_pairs(), conns, |c| c.base().p))
             }
@@ -214,10 +218,39 @@ impl Component for SubsystemInterface {
             _ => None,
         }
     }
+    fn eval_residuals(
+        &self,
+        key: &EquationKey,
+        conns: &[Connection],
+        _backend: &dyn FluidBackend,
+    ) -> Vec<f64> {
+        match key {
+            EquationKey::MassFlowEquality => self
+                .fluid_pairs()
+                .into_iter()
+                .map(|(i, o)| conns[i.0].base().m - conns[o.0].base().m)
+                .collect(),
+            EquationKey::PressureEqualityConstraint => self
+                .fluid_pairs()
+                .into_iter()
+                .map(|(i, o)| conns[i.0].base().p - conns[o.0].base().p)
+                .collect(),
+            EquationKey::EnthalpyEqualityConstraint => self
+                .fluid_pairs()
+                .into_iter()
+                .map(|(i, o)| conns[i.0].base().h - conns[o.0].base().h)
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
     fn dependents(&self, key: &EquationKey) -> Vec<(ConnId, Quantity)> {
         let mut v = Vec::new();
         for (i, o) in self.fluid_pairs() {
             match key {
+                EquationKey::MassFlowEquality => {
+                    v.push((i, Quantity::MassFlow));
+                    v.push((o, Quantity::MassFlow));
+                }
                 EquationKey::PressureEqualityConstraint => {
                     v.push((i, Quantity::Pressure));
                     v.push((o, Quantity::Pressure));
@@ -243,6 +276,31 @@ impl Component for SubsystemInterface {
         }
         v
     }
+}
+
+/// External interface handles returned when mounting a reusable [`Subsystem`]
+/// into a [`crate::solver::Network`].
+#[derive(Debug, Clone)]
+pub struct SubsystemPorts {
+    /// Inlet interface component handle (external streams connect into `in1..inN`).
+    pub inlet: CompId,
+    /// Outlet interface component handle (external streams leave from `out1..outN`).
+    pub outlet: CompId,
+    /// Internal component handles created by the subsystem.
+    pub components: Vec<CompId>,
+    /// Internal connection handles created by the subsystem.
+    pub connections: Vec<ConnId>,
+}
+
+/// Reusable composite sub-network trait (mirrors `tespy.components.subsystem.Subsystem`).
+///
+/// Implement `build()` to instantiate internal components, connections, and
+/// boundary [`SubsystemInterface`]s inside any [`crate::solver::Network`].
+pub trait Subsystem {
+    /// Human-readable label prefix for components created by this subsystem.
+    fn label(&self) -> &str;
+    /// Build the subsystem inside `nw` and return its external interface handles.
+    fn build(&self, nw: &mut crate::solver::Network) -> SubsystemPorts;
 }
 
 #[cfg(test)]

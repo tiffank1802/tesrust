@@ -93,14 +93,94 @@ impl Units {
         }
     }
 
-    /// Convert a display value to its SI base value.
+    /// Convert a display value to its SI base value (handles `degC` / `C` temperature offset).
     pub fn to_si(&self, q: Quantity, display: f64) -> f64 {
-        display * self.factor(q)
+        if q == Quantity::Temperature && matches!(self.temperature.unit, "degC" | "C" | "°C") {
+            display + 273.15
+        } else {
+            display * self.factor(q)
+        }
     }
 
-    /// Convert an SI base value to its display value.
+    /// Convert an SI base value to its display value (handles `degC` / `C` temperature offset).
     pub fn to_display(&self, q: Quantity, si: f64) -> f64 {
-        si / self.factor(q)
+        if q == Quantity::Temperature && matches!(self.temperature.unit, "degC" | "C" | "°C") {
+            si - 273.15
+        } else {
+            si / self.factor(q)
+        }
+    }
+}
+
+/// Convert an engineering value in `unit` to SI base units (`Pa`, `K`, `J/kg`,
+/// `kg/s`, `W`, `J/(kg·K)`).
+pub fn convert_to_si(q: Quantity, value: f64, unit: &str) -> Result<f64, String> {
+    let u = unit.trim();
+    match q {
+        Quantity::Pressure | Quantity::PressureDifference => match u {
+            "Pa" => Ok(value),
+            "kPa" => Ok(value * 1e3),
+            "bar" => Ok(value * 1e5),
+            "mbar" => Ok(value * 1e2),
+            "MPa" => Ok(value * 1e6),
+            "psi" => Ok(value * 6_894.757_293_168),
+            "atm" => Ok(value * 101_325.0),
+            _ => Err(format!("unsupported pressure unit '{u}'")),
+        },
+        Quantity::Temperature => match u {
+            "K" => Ok(value),
+            "C" | "degC" | "°C" => Ok(value + 273.15),
+            "F" | "degF" | "°F" => Ok((value - 32.0) * 5.0 / 9.0 + 273.15),
+            _ => Err(format!("unsupported temperature unit '{u}'")),
+        },
+        Quantity::TemperatureDifference => match u {
+            "K" | "C" | "degC" | "°C" => Ok(value),
+            "F" | "degF" | "°F" => Ok(value * 5.0 / 9.0),
+            _ => Err(format!("unsupported temperature-difference unit '{u}'")),
+        },
+        Quantity::Enthalpy => match u {
+            "J/kg" => Ok(value),
+            "kJ/kg" => Ok(value * 1e3),
+            "MJ/kg" => Ok(value * 1e6),
+            _ => Err(format!("unsupported enthalpy unit '{u}'")),
+        },
+        Quantity::Entropy => match u {
+            "J/kg/K" | "J/(kg*K)" => Ok(value),
+            "kJ/kg/K" | "kJ/(kg*K)" => Ok(value * 1e3),
+            _ => Err(format!("unsupported entropy unit '{u}'")),
+        },
+        Quantity::MassFlow => match u {
+            "kg/s" => Ok(value),
+            "g/s" => Ok(value * 1e-3),
+            "kg/min" => Ok(value / 60.0),
+            "kg/h" => Ok(value / 3600.0),
+            "t/h" => Ok(value * 1000.0 / 3600.0),
+            _ => Err(format!("unsupported mass-flow unit '{u}'")),
+        },
+        Quantity::Power | Quantity::HeatTransfer => match u {
+            "W" => Ok(value),
+            "kW" => Ok(value * 1e3),
+            "MW" => Ok(value * 1e6),
+            _ => Err(format!("unsupported power unit '{u}'")),
+        },
+        _ => Ok(value),
+    }
+}
+
+/// Convert an SI base value into the requested display `unit`.
+pub fn convert_from_si(q: Quantity, si_value: f64, unit: &str) -> Result<f64, String> {
+    let u = unit.trim();
+    match q {
+        Quantity::Temperature => match u {
+            "K" => Ok(si_value),
+            "C" | "degC" | "°C" => Ok(si_value - 273.15),
+            "F" | "degF" | "°F" => Ok((si_value - 273.15) * 9.0 / 5.0 + 32.0),
+            _ => Err(format!("unsupported temperature unit '{u}'")),
+        },
+        _ => {
+            let factor = convert_to_si(q, 1.0, u)?;
+            Ok(si_value / factor)
+        }
     }
 }
 

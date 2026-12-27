@@ -1272,3 +1272,170 @@ fn cycle1_coolprop_steam_turbine_baumann_cone_turbocompressor_and_humidair() {
     assert!((ha_res.r - 0.50).abs() < 1e-5, "solved RH={}", ha_res.r);
     assert!(ha_res.base.t > 290.0 && ha_res.base.t < 310.0, "solved T={}", ha_res.base.t);
 }
+
+#[test]
+fn cycle2_pure_rust_if97_rankine_units_hazen_subsystem_and_results_table() {
+    use tesrust::components::{
+        CompVar, Pipe, SimpleHeatExchanger, SteamTurbine, Subsystem, SubsystemInterface,
+        SubsystemPorts,
+    };
+    use tesrust::fluid::IF97Backend;
+
+    // 1. Full Rankine steam cycle 100% in pure Rust with IF97 (Region 1 -> Region 2 -> Region 4)
+    let mut nw = Network::with_backend(Box::new(IF97Backend::new()));
+    let s = nw.add_component(Source::new(CompId(0), "cond_out"));
+    let pu = nw.add_component(Pump::new(CompId(1), "feed_pump"));
+    let sg = nw.add_component(SimpleHeatExchanger::new(CompId(2), "boiler"));
+    let st = nw.add_component(SteamTurbine::new(CompId(3), "steam_turb"));
+    let k = nw.add_component(Sink::new(CompId(4), "cond_in"));
+    let water = FluidComposition::from_map(&[("water".into(), 1.0)]);
+
+    let mut c0 = Connection::new(ConnectionBase::new(ConnId(0), "c0", (s, "out1".into()), (pu, "in1".into())));
+    c0.set_m_unit(7.2, "t/h").unwrap(); // 2.0 kg/s
+    c0.set_p_unit(0.1, "bar").unwrap(); // 10 kPa
+    c0.set_t_unit(40.0, "C").unwrap();  // 313.15 K
+    c0.base_mut().fluid = water.clone();
+
+    let mut c1 = Connection::new(ConnectionBase::new(ConnId(1), "c1", (pu, "out1".into()), (sg, "in1".into())));
+    c1.set_p_unit(50.0, "bar").unwrap(); // 5 MPa
+    c1.base_mut().fluid = water.clone();
+
+    let mut c2 = Connection::new(ConnectionBase::new(ConnId(2), "c2", (sg, "out1".into()), (st, "in1".into())));
+    c2.set_t_unit(500.0, "C").unwrap(); // 773.15 K superheated steam (Region 2!)
+    c2.base_mut().fluid = water.clone();
+
+    let mut c3 = Connection::new(ConnectionBase::new(ConnId(3), "c3", (st, "out1".into()), (k, "in1".into())));
+    c3.set_p_unit(0.1, "bar").unwrap(); // 10 kPa wet steam (Region 4!)
+    c3.base_mut().fluid = water.clone();
+
+    for c in [c0, c1, c2, c3] {
+        nw.add_connection(c);
+    }
+    nw.components[1].as_any_mut().downcast_mut::<Pump>().unwrap().set_eta_s(0.80);
+    nw.components[2].as_any_mut().downcast_mut::<SimpleHeatExchanger>().unwrap().set_pr(1.0);
+    nw.components[3].as_any_mut().downcast_mut::<SteamTurbine>().unwrap().set_eta_s_dry(0.90);
+
+    assert_eq!(nw.solve("design").unwrap(), Status::Success);
+    let p_pump = nw.components[1].comp_var_value(CompVar::Power);
+    let q_boiler = nw.components[2].comp_var_value(CompVar::Heat);
+    let p_turb = nw.components[3].comp_var_value(CompVar::Power);
+    assert!(p_pump > 10_000.0 && q_boiler > 6_000_000.0 && p_turb < -2_000_000.0);
+
+    // Format TESPy-style results table
+    let table = nw.format_results();
+    assert!(table.contains("feed_pump") && table.contains("steam_turb") && table.contains("bar"));
+
+    // 2. Hazen-Williams water pipe solved end-to-end
+    let mut nw_hw = Network::with_backend(Box::new(IF97Backend::new()));
+    let sh = nw_hw.add_component(Source::new(CompId(0), "s"));
+    let ph = nw_hw.add_component(Pipe::new(CompId(1), "hw_pipe"));
+    let kh = nw_hw.add_component(Sink::new(CompId(2), "k"));
+    let mut h0 = Connection::new(ConnectionBase::new(ConnId(0), "in", (sh, "out1".into()), (ph, "in1".into())));
+    h0.set_m(5.0); h0.set_p(5e5); h0.set_t(293.15); h0.base_mut().fluid = water.clone();
+    let mut h1 = Connection::new(ConnectionBase::new(ConnId(1), "out", (ph, "out1".into()), (kh, "in1".into())));
+    h1.base_mut().fluid = water.clone();
+    nw_hw.add_connection(h0); nw_hw.add_connection(h1);
+    let hp = nw_hw.components[1].as_any_mut().downcast_mut::<Pipe>().unwrap();
+    hp.set_hazen_williams(100.0, 0.1, 130.0);
+    hp.set_q(0.0);
+    assert_eq!(nw_hw.solve("design").unwrap(), Status::Success);
+    let dp_hw = nw_hw.connection(ConnId(0)).base().p - nw_hw.connection(ConnId(1)).base().p;
+    assert!(dp_hw > 1_000.0 && dp_hw < 20_000.0, "Hazen-Williams dp={dp_hw}");
+
+    // 3. Reusable Subsystem mounting a Pump inside SubsystemInterfaces
+    struct PumpSub { label: String, eta_s: f64 }
+    impl Subsystem for PumpSub {
+        fn label(&self) -> &str { &self.label }
+        fn build(&self, nw: &mut Network) -> SubsystemPorts {
+            let in_if = nw.add_component(SubsystemInterface::new(CompId(0), &format!("{}_in", self.label), 1, 0, 0));
+            let mut pu = Pump::new(CompId(0), &format!("{}_pu", self.label));
+            pu.set_eta_s(self.eta_s);
+            let pu_id = nw.add_component(pu);
+            let out_if = nw.add_component(SubsystemInterface::new(CompId(0), &format!("{}_out", self.label), 1, 0, 0));
+            let fl = FluidComposition::from_map(&[("water".into(), 1.0)]);
+            let mut c_in = Connection::new(ConnectionBase::new(ConnId(0), "sub_in", (in_if, "out1".into()), (pu_id, "in1".into())));
+            c_in.base_mut().fluid = fl.clone();
+            let mut c_out = Connection::new(ConnectionBase::new(ConnId(0), "sub_out", (pu_id, "out1".into()), (out_if, "in1".into())));
+            c_out.base_mut().fluid = fl;
+            let ci1 = nw.add_connection(c_in);
+            let ci2 = nw.add_connection(c_out);
+            SubsystemPorts {
+                inlet: in_if,
+                outlet: out_if,
+                components: vec![in_if, pu_id, out_if],
+                connections: vec![ci1, ci2],
+            }
+        }
+    }
+
+    let mut nw_sub = Network::with_backend(Box::new(IF97Backend::new()));
+    let ss = nw_sub.add_component(Source::new(CompId(0), "src"));
+    let ports = PumpSub { label: "booster".into(), eta_s: 0.8 }.build(&mut nw_sub);
+    let sk = nw_sub.add_component(Sink::new(CompId(0), "snk"));
+    let mut ext_in = Connection::new(ConnectionBase::new(ConnId(0), "ext_in", (ss, "out1".into()), (ports.inlet, "in1".into())));
+    ext_in.set_m(1.0); ext_in.set_p(1e5); ext_in.set_t(300.0); ext_in.base_mut().fluid = water.clone();
+    let mut ext_out = Connection::new(ConnectionBase::new(ConnId(0), "ext_out", (ports.outlet, "out1".into()), (sk, "in1".into())));
+    ext_out.set_p(10e5); ext_out.base_mut().fluid = water;
+    nw_sub.add_connection(ext_in);
+    nw_sub.add_connection(ext_out);
+    assert_eq!(nw_sub.solve("design").unwrap(), Status::Success);
+    assert!(nw_sub.components[ports.components[1].0].comp_var_value(CompVar::Power) > 1_000.0);
+}
+
+#[cfg(feature = "coolprop")]
+#[test]
+fn cycle2_coolprop_if97_full_rankine_cross_check_and_coolprop_prefixes() {
+    use tesrust::components::{CompVar, SimpleHeatExchanger, Turbine};
+    use tesrust::fluid::{CoolPropBackend, FluidBackend, IF97Backend, MixingRule};
+
+    let run_rankine = |backend: Box<dyn FluidBackend>| -> (f64, f64, f64) {
+        let mut nw = Network::with_backend(backend);
+        let s = nw.add_component(Source::new(CompId(0), "s"));
+        let pu = nw.add_component(Pump::new(CompId(1), "pu"));
+        let sg = nw.add_component(SimpleHeatExchanger::new(CompId(2), "sg"));
+        let tb = nw.add_component(Turbine::new(CompId(3), "tb"));
+        let k = nw.add_component(Sink::new(CompId(4), "k"));
+        let water = FluidComposition::from_map(&[("water".into(), 1.0)]);
+
+        let mut c0 = Connection::new(ConnectionBase::new(ConnId(0), "c0", (s, "out1".into()), (pu, "in1".into())));
+        c0.set_m(2.0); c0.set_p(10_000.0); c0.set_t(313.15); c0.base_mut().fluid = water.clone();
+        let mut c1 = Connection::new(ConnectionBase::new(ConnId(1), "c1", (pu, "out1".into()), (sg, "in1".into())));
+        c1.set_p(5_000_000.0); c1.base_mut().fluid = water.clone();
+        let mut c2 = Connection::new(ConnectionBase::new(ConnId(2), "c2", (sg, "out1".into()), (tb, "in1".into())));
+        c2.set_t(773.15); c2.base_mut().fluid = water.clone();
+        let mut c3 = Connection::new(ConnectionBase::new(ConnId(3), "c3", (tb, "out1".into()), (k, "in1".into())));
+        c3.set_p(10_000.0); c3.base_mut().fluid = water;
+
+        for c in [c0, c1, c2, c3] {
+            nw.add_connection(c);
+        }
+        nw.components[1].as_any_mut().downcast_mut::<Pump>().unwrap().set_eta_s(0.80);
+        nw.components[2].as_any_mut().downcast_mut::<SimpleHeatExchanger>().unwrap().set_pr(1.0);
+        nw.components[3].as_any_mut().downcast_mut::<Turbine>().unwrap().set_eta_s(0.85);
+        assert_eq!(nw.solve("design").unwrap(), Status::Success);
+        (
+            nw.components[1].comp_var_value(CompVar::Power),
+            nw.components[2].comp_var_value(CompVar::Heat),
+            nw.components[3].comp_var_value(CompVar::Power),
+        )
+    };
+
+    let (p_cp, q_cp, t_cp) = run_rankine(Box::new(CoolPropBackend::new()));
+    let (p_if, q_if, t_if) = run_rankine(Box::new(IF97Backend::new()));
+    assert!((p_cp - p_if).abs() / p_cp.abs() < 1e-3, "pump: cp={p_cp}, if97={p_if}");
+    assert!((q_cp - q_if).abs() / q_cp.abs() < 1e-3, "boiler: cp={q_cp}, if97={q_if}");
+    assert!((t_cp - t_if).abs() / t_cp.abs() < 1e-3, "turbine: cp={t_cp}, if97={t_if}");
+
+    // CoolProp INCOMP:: prefix & multi-species gas mixture s_mix_ph / v_mix_ph / phase_mix_ph
+    let cp = CoolPropBackend::new();
+    let h_meg = cp.h_pt("INCOMP::MEG[0.4]", 200_000.0, 293.15).unwrap();
+    assert!(h_meg.is_finite());
+
+    let flue = ["N2", "O2", "CO2", "H2O"];
+    let x = [0.72, 0.11, 0.08, 0.09];
+    let h_fg = cp.h_mix_pt(&flue, &x, 1e5, 800.0, MixingRule::FORCED_GAS).unwrap();
+    let s_fg = cp.s_mix_ph(&flue, &x, 1e5, h_fg, MixingRule::FORCED_GAS).unwrap();
+    let v_fg = cp.v_mix_ph(&flue, &x, 1e5, h_fg, MixingRule::FORCED_GAS).unwrap();
+    let ph_fg = cp.phase_mix_ph(&flue, &x, 1e5, h_fg, MixingRule::FORCED_GAS).unwrap();
+    assert!(s_fg.is_finite() && v_fg > 1.0 && ph_fg == tesrust::fluid::Phase::Gas);
+}

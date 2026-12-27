@@ -29,6 +29,8 @@ pub struct Pipe {
     pub diameter: Option<f64>,
     /// Pipe wall roughness `ks`, m (for Darcy–Weisbach).
     pub roughness: Option<f64>,
+    /// Hazen–Williams roughness coefficient `C_hw` (for water pipes).
+    pub hazen_williams_c: Option<f64>,
     /// Overall heat-loss conductance `kA`, W/K (for thermal loss).
     pub ka: Option<f64>,
     /// Ambient temperature `Tamb`, K (for thermal loss).
@@ -52,6 +54,7 @@ impl Pipe {
             length: None,
             diameter: None,
             roughness: None,
+            hazen_williams_c: None,
             ka: None,
             t_amb: None,
             q: f64::NAN,
@@ -94,6 +97,19 @@ impl Pipe {
         self.base
             .params
             .set("ks", SimpleDataContainer::with_value(roughness, roughness, None));
+    }
+
+    /// Configure Hazen–Williams pressure drop (`L` in m, `D` in m, `c_hw` dimensionless ~100..150).
+    pub fn set_hazen_williams(&mut self, length: f64, diameter: f64, c_hw: f64) {
+        self.length = Some(length);
+        self.diameter = Some(diameter);
+        self.hazen_williams_c = Some(c_hw);
+        self.base
+            .params
+            .set("L", SimpleDataContainer::with_value(length, length, None));
+        self.base
+            .params
+            .set("D", SimpleDataContainer::with_value(diameter, diameter, None));
     }
 
     /// Configure heat loss to ambient: `Q = -kA * (T_mean - T_amb)`.
@@ -197,6 +213,9 @@ impl Component for Pipe {
         if self.length.is_some() && self.diameter.is_some() && self.roughness.is_some() {
             keys.push(EquationKey::Darcy);
         }
+        if self.length.is_some() && self.diameter.is_some() && self.hazen_williams_c.is_some() {
+            keys.push(EquationKey::HazenWilliams);
+        }
         if self.ka.is_some() && self.t_amb.is_some() {
             keys.push(EquationKey::ThermalLoss);
         }
@@ -262,6 +281,18 @@ impl Component for Pipe {
                 let dp = lambda * (l / d) * 8.0 * m_in * m_in.abs() * v_mean / (PI * PI * d.powi(4));
                 Some((p_in - p_out) - dp)
             }
+            EquationKey::HazenWilliams => {
+                let l = self.length?;
+                let d = self.diameter?;
+                let c_hw = self.hazen_williams_c?;
+                let v_mean = mean_specific_volume(ci, co, backend)?;
+                let rho = 1.0 / v_mean;
+                let q_vol = (m_in * v_mean).abs();
+                let sign = if m_in >= 0.0 { 1.0 } else { -1.0 };
+                let hf = 10.67 * l * q_vol.powf(1.852) / (c_hw.powf(1.852) * d.powf(4.8704));
+                let dp = sign * rho * 9.80665 * hf;
+                Some((p_in - p_out) - dp)
+            }
             EquationKey::ThermalLoss => {
                 let ka = self.ka?;
                 let t_amb = self.t_amb?;
@@ -313,7 +344,7 @@ impl Component for Pipe {
                 }
                 v
             }
-            EquationKey::Zeta | EquationKey::Darcy => {
+            EquationKey::Zeta | EquationKey::Darcy | EquationKey::HazenWilliams => {
                 let mut v = Vec::new();
                 if let Some(i) = i {
                     v.push((i, crate::units::Quantity::MassFlow));

@@ -132,6 +132,8 @@ pub struct Network {
     pub components: Vec<Box<dyn Component>>,
     /// Fluid backend used for property lookups.
     pub backend: Box<dyn FluidBackend>,
+    /// Display unit system (defaults to TESPy defaults: `bar`, `degC`, `kJ/kg`, `kg/s`, `W`).
+    pub units: crate::units::Units,
     /// Solve status (last solve).
     pub status: Status,
     /// Reference specifications: `(target connection, Ref)`.
@@ -164,6 +166,7 @@ impl Network {
             ha_connections: Vec::new(),
             components: Vec::new(),
             backend: Box::new(MockFluidBackend::new()),
+            units: crate::units::Units::default_tespy(),
             status: Status::SetupError,
             refs: Vec::new(),
             user_variables: Vec::new(),
@@ -568,6 +571,81 @@ impl Network {
             ));
         }
         Ok(out)
+    }
+
+    /// Format a TESPy-style results summary table for all connections,
+    /// power/heat connections, and components using [`Network::units`].
+    pub fn format_results(&self) -> String {
+        use std::fmt::Write as _;
+        let u = &self.units;
+        let mut out = String::new();
+        let _ = writeln!(
+            out,
+            "##### RESULTS (Network — backend: {}, status: {:?}) #####",
+            self.backend.name(),
+            self.status
+        );
+        let _ = writeln!(
+            out,
+            "{:<14} | {:>10} | {:>10} | {:>10} | {:>10} | {:>10}",
+            "Connection",
+            format!("m [{}]", u.unit_string(Quantity::MassFlow)),
+            format!("p [{}]", u.unit_string(Quantity::Pressure)),
+            format!("h [{}]", u.unit_string(Quantity::Enthalpy)),
+            format!("T [{}]", u.unit_string(Quantity::Temperature)),
+            format!("s [{}]", u.unit_string(Quantity::Entropy)),
+        );
+        let _ = writeln!(out, "{}", "-".repeat(78));
+        for c in &self.connections {
+            let b = c.base();
+            let t_si = if b.t.is_finite() {
+                b.t
+            } else {
+                c.temperature(self.backend.as_ref()).unwrap_or(f64::NAN)
+            };
+            let _ = writeln!(
+                out,
+                "{:<14} | {:>10.4} | {:>10.4} | {:>10.2} | {:>10.2} | {:>10.4}",
+                b.label,
+                u.to_display(Quantity::MassFlow, b.m),
+                u.to_display(Quantity::Pressure, b.p),
+                u.to_display(Quantity::Enthalpy, b.h),
+                u.to_display(Quantity::Temperature, t_si),
+                u.to_display(Quantity::Entropy, b.s),
+            );
+        }
+        if !self.power_connections.is_empty() || !self.heat_connections.is_empty() {
+            let _ = writeln!(out, "\n{:<14} | {:<6} | {:>12}", "EnergyConn", "Kind", "E [W]");
+            let _ = writeln!(out, "{}", "-".repeat(40));
+            for pc in &self.power_connections {
+                let _ = writeln!(out, "{:<14} | {:<6} | {:>12.2}", pc.base.label, "Power", pc.e());
+            }
+            for hc in &self.heat_connections {
+                let _ = writeln!(out, "{:<14} | {:<6} | {:>12.2}", hc.base.label, "Heat", hc.e());
+            }
+        }
+        let _ = writeln!(out, "\n{:<14} | {:<22} | {:>12} | {:>12}", "Component", "Type", "P [W]", "Q [W]");
+        let _ = writeln!(out, "{}", "-".repeat(68));
+        for comp in &self.components {
+            let p = comp.comp_var_value(crate::components::CompVar::Power);
+            let q = comp.comp_var_value(crate::components::CompVar::Heat);
+            let p_str = if p.is_finite() { format!("{p:.2}") } else { "-".into() };
+            let q_str = if q.is_finite() { format!("{q:.2}") } else { "-".into() };
+            let _ = writeln!(
+                out,
+                "{:<14} | {:<22} | {:>12} | {:>12}",
+                comp.base().label,
+                comp.kind(),
+                p_str,
+                q_str
+            );
+        }
+        out
+    }
+
+    /// Print the formatted results table to stdout (mirrors TESPy `nw.print_results()`).
+    pub fn print_results(&self) {
+        println!("{}", self.format_results());
     }
 
     /// Solve the network (`"design"` or `"offdesign"`).

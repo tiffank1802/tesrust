@@ -174,6 +174,34 @@ impl Connection {
         self.base.spec.t = true;
     }
 
+    /// Set the mass flow specification in a given unit (e.g. `"kg/s"`, `"t/h"`, `"kg/h"`).
+    pub fn set_m_unit(&mut self, val: f64, unit: &str) -> Result<(), String> {
+        let si = crate::units::convert_to_si(crate::units::Quantity::MassFlow, val, unit)?;
+        self.set_m(si);
+        Ok(())
+    }
+
+    /// Set the pressure specification in a given unit (e.g. `"bar"`, `"MPa"`, `"kPa"`, `"Pa"`).
+    pub fn set_p_unit(&mut self, val: f64, unit: &str) -> Result<(), String> {
+        let si = crate::units::convert_to_si(crate::units::Quantity::Pressure, val, unit)?;
+        self.set_p(si);
+        Ok(())
+    }
+
+    /// Set the enthalpy specification in a given unit (e.g. `"kJ/kg"`, `"J/kg"`, `"MJ/kg"`).
+    pub fn set_h_unit(&mut self, val: f64, unit: &str) -> Result<(), String> {
+        let si = crate::units::convert_to_si(crate::units::Quantity::Enthalpy, val, unit)?;
+        self.set_h(si);
+        Ok(())
+    }
+
+    /// Set the temperature specification in a given unit (e.g. `"C"`, `"degC"`, `"K"`, `"F"`).
+    pub fn set_t_unit(&mut self, val: f64, unit: &str) -> Result<(), String> {
+        let si = crate::units::convert_to_si(crate::units::Quantity::Temperature, val, unit)?;
+        self.set_t(si);
+        Ok(())
+    }
+
     /// Set the specific-volume specification (m³/kg).
     pub fn set_v(&mut self, v_si: f64) {
         self.base.v_spec = v_si;

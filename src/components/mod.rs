@@ -33,7 +33,7 @@ mod user_defined;
 mod valve;
 
 pub use base::{Component, ComponentBase, CompId, CompVar, EquationKey};
-pub use basics::{Sink, Source, SubsystemInterface};
+pub use basics::{Sink, Source, Subsystem, SubsystemInterface, SubsystemPorts};
 pub use combustion::{CombustionChamber, CombustionEngine, DiabaticCombustionChamber};
 pub use compressor::Compressor;
 pub use cycle_closer::CycleCloser;

@@ -154,15 +154,48 @@ impl CoolPropBackend {
         }
     }
 
-    /// Get (or create) an AbstractState handle for a fluid string.
-    fn handle(        &self, fluids: &str) -> Result<c_long> {
+    /// Split an optional TESPy/CoolProp backend prefix (`"INCOMP::MEG[0.4]"`,
+    /// `"BICUBIC&HEOS::Water"`, `"TTSE&HEOS::Water"`) into `(backend, fluid)`.
+    fn split_backend(fluid: &str) -> (&str, &str) {
+        if let Some((b, f)) = fluid.split_once("::") {
+            let mapped = match b {
+                "BICUBIC" => "BICUBIC&HEOS",
+                "TTSE" => "TTSE&HEOS",
+                other => other,
+            };
+            (mapped, f)
+        } else {
+            ("HEOS", fluid)
+        }
+    }
+
+    /// Normalize a CoolProp fluid name for `PropsSI` (maps `"BICUBIC::X"` /
+    /// `"TTSE::X"` to CoolProp's `"BICUBIC&HEOS::X"` / `"TTSE&HEOS::X"`).
+    fn normalize_props_fluid(fluid: &str) -> String {
+        if let Some((b, f)) = fluid.split_once("::") {
+            match b {
+                "BICUBIC" => format!("BICUBIC&HEOS::{f}"),
+                "TTSE" => format!("TTSE&HEOS::{f}"),
+                _ => fluid.to_string(),
+            }
+        } else {
+            fluid.to_string()
+        }
+    }
+
+    /// Get (or create) an AbstractState handle for a fluid string (supports
+    /// backend prefixes such as `INCOMP::`, `BICUBIC::`, `TTSE::`, `HEOS::`).
+    fn handle(&self, fluids: &str) -> Result<c_long> {
         if let Some(&h) = self.handles.lock().unwrap().get(fluids) {
             return Ok(h);
         }
-        let fluids_c = CString::new(fluids).map_err(|_| {
+        let (backend_name, fluid_body) = Self::split_backend(fluids);
+        let fluids_c = CString::new(fluid_body).map_err(|_| {
             TESPyError::Network(format!("fluid string contains NUL: {fluids}"))
         })?;
-        let backend_c = CString::new("HEOS").unwrap();
+        let backend_c = CString::new(backend_name).map_err(|_| {
+            TESPyError::Network(format!("backend string contains NUL: {backend_name}"))
+        })?;
         let mut errcode: c_long = 0;
         let mut msg = [0 as c_char; 512];
         let h = unsafe {
@@ -217,7 +250,8 @@ impl CoolPropBackend {
         let o = CString::new(output).map_err(|_| TESPyError::Network("bad output".into()))?;
         let n1 = CString::new(name1).map_err(|_| TESPyError::Network("bad name1".into()))?;
         let n2 = CString::new(name2).map_err(|_| TESPyError::Network("bad name2".into()))?;
-        let f = CString::new(fluid).map_err(|_| TESPyError::Network("bad fluid".into()))?;
+        let norm = Self::normalize_props_fluid(fluid);
+        let f = CString::new(norm).map_err(|_| TESPyError::Network("bad fluid".into()))?;
         let v = unsafe { PropsSI(o.as_ptr(), n1.as_ptr(), prop1, n2.as_ptr(), prop2, f.as_ptr()) };
         if v.is_nan() || v.is_infinite() {
             return Err(TESPyError::Network(format!(
@@ -254,7 +288,8 @@ impl CoolPropBackend {
 
     /// Read the chemical formula string of a fluid (e.g. `{C}_{1}{H}_{4}`).
     fn fluid_formula_raw(&self, fluid: &str) -> Result<String> {
-        let f = CString::new(fluid).map_err(|_| TESPyError::Network("bad fluid".into()))?;
+        let norm = Self::normalize_props_fluid(fluid);
+        let f = CString::new(norm).map_err(|_| TESPyError::Network("bad fluid".into()))?;
         let p = CString::new("formula").map_err(|_| TESPyError::Network("bad param".into()))?;
         let mut buf = [0 as c_char; 256];
         let n = unsafe { get_fluid_param_string(f.as_ptr(), p.as_ptr(), buf.as_mut_ptr(), 256) };
@@ -360,21 +395,10 @@ impl CoolPropBackend {
         Ok(1.0 / inv)
     }
 
-    /// Read a fluid-parameter string, parsing it as a double.
-    fn fluid_param_double(        &self, fluid: &str, param: &str) -> Option<f64> {
-        let f = CString::new(fluid).ok()?;
-        let p = CString::new(param).ok()?;
-        let mut buf = [0 as c_char; 256];
-        let n = unsafe { get_fluid_param_string(f.as_ptr(), p.as_ptr(), buf.as_mut_ptr(), 256) };
-        if n <= 0 {
-            return None;
-        }
-        let s = unsafe { CStr::from_ptr(buf.as_ptr()) }
-            .to_str()
-            .ok()?
-            .trim()
-            .to_string();
-        s.parse::<f64>().ok()
+    /// Read a fluid constant (`"Tmin"`, `"Tmax"`, `"pmin"`, `"pmax"`, `"pcrit"`,
+    /// `"Tcrit"`) via CoolProp's trivial-output `PropsSI`.
+    fn fluid_param_double(&self, fluid: &str, param: &str) -> Option<f64> {
+        self.props_si(param, "", 0.0, "", 0.0, fluid).ok()
     }
 
     /// Ideal-gas / Dalton mass-weighted enthalpy of a gas mixture at `(p, T)`.
@@ -595,8 +619,21 @@ impl FluidBackend for CoolPropBackend {
         }
         // Invert h_mix_pt_ideal(T) = h by bisection (robust across combustion T ranges).
         let forced = rule == MixingRule::FORCED_GAS;
-        let mut lo = 200.0;
-        let mut hi = 3500.0;
+        let mut lo = fluids
+            .iter()
+            .zip(x.iter())
+            .filter(|(_, &xi)| xi > 1e-12)
+            .map(|(f, _)| self.t_min(f))
+            .fold(200.0_f64, f64::max)
+            + 1.0;
+        let mut hi = fluids
+            .iter()
+            .zip(x.iter())
+            .filter(|(_, &xi)| xi > 1e-12)
+            .map(|(f, _)| self.t_max(f))
+            .fold(3500.0_f64, f64::min)
+            .min(3500.0)
+            .max(lo + 50.0);
         let h_lo = self.h_mix_pt_ideal(fluids, x, p, lo, forced)?;
         if h <= h_lo {
             return Ok(lo);
@@ -622,10 +659,39 @@ impl FluidBackend for CoolPropBackend {
         x: &[f64],
         p: f64,
         h: f64,
-        _rule: MixingRule,
+        rule: MixingRule,
     ) -> Result<f64> {
-        let (_, _, _, _, s, _) = self.update_common(fluids, x, "PH", p, h)?;
-        Ok(s)
+        if fluids.len() == 1 {
+            return self.s_ph(fluids[0], p, h);
+        }
+        if !matches!(rule, MixingRule::IDEAL | MixingRule::FORCED_GAS) {
+            if let Ok((_, _, _, _, s, _)) = self.update_common(fluids, x, "PH", p, h) {
+                return Ok(s);
+            }
+        }
+        let t = self.t_mix_ph(fluids, x, p, h, rule)?;
+        let mut n_tot = 0.0;
+        let mut moles = Vec::with_capacity(fluids.len());
+        for (f, &xi) in fluids.iter().zip(x.iter()) {
+            let ni = if xi > 1e-12 {
+                xi / self.molar_mass_kgmol(f).unwrap_or(0.029)
+            } else {
+                0.0
+            };
+            n_tot += ni;
+            moles.push(ni);
+        }
+        let mut s_mix = 0.0;
+        for ((f, &xi), &ni) in fluids.iter().zip(x.iter()).zip(moles.iter()) {
+            if xi <= 1e-12 {
+                continue;
+            }
+            let yi = (ni / n_tot.max(1e-30)).clamp(1e-6, 1.0);
+            let p_i = (yi * p).max(100.0);
+            let si = self.props_si("S", "P", p_i, "T", t, f)?;
+            s_mix += xi * si;
+        }
+        Ok(s_mix)
     }
 
     fn v_mix_ph(
@@ -634,10 +700,21 @@ impl FluidBackend for CoolPropBackend {
         x: &[f64],
         p: f64,
         h: f64,
-        _rule: MixingRule,
+        rule: MixingRule,
     ) -> Result<f64> {
-        let (_, _, v, _, _, _) = self.update_common(fluids, x, "PH", p, h)?;
-        Ok(v)
+        if fluids.len() == 1 {
+            let d = self.props_si("D", "P", p, "H", h, fluids[0])?;
+            return Ok(1.0 / d);
+        }
+        if !matches!(rule, MixingRule::IDEAL | MixingRule::FORCED_GAS) {
+            if let Ok((_, _, v, _, _, _)) = self.update_common(fluids, x, "PH", p, h) {
+                return Ok(v);
+            }
+        }
+        let t = self.t_mix_ph(fluids, x, p, h, rule)?;
+        let m_mix = self.mixture_molar_mass(fluids, x)?;
+        // Ideal-gas Dalton mixture specific volume v = (R_u / M_mix) * T / p.
+        Ok((8.314_462_618 / m_mix) * t / p)
     }
 
     fn phase_mix_ph(
@@ -646,18 +723,29 @@ impl FluidBackend for CoolPropBackend {
         x: &[f64],
         p: f64,
         h: f64,
-        _rule: MixingRule,
+        rule: MixingRule,
     ) -> Result<Phase> {
-        let (t, _, _, _, _, _) = self.update_common(fluids, x, "PH", p, h)?;
-        let tdew = self.t_dew_mix(fluids, x, p, _rule)?;
-        let tbub = self.t_bubble_mix(fluids, x, p, _rule)?;
-        if t >= tdew {
-            Ok(Phase::Gas)
-        } else if t <= tbub {
-            Ok(Phase::Liquid)
-        } else {
-            Ok(Phase::TwoPhase)
+        if fluids.len() == 1 {
+            return self.phase_ph(fluids[0], p, h);
         }
+        if matches!(rule, MixingRule::IDEAL | MixingRule::FORCED_GAS) {
+            return Ok(Phase::Gas);
+        }
+        if let Ok((t, _, _, _, _, _)) = self.update_common(fluids, x, "PH", p, h) {
+            if let (Ok(tdew), Ok(tbub)) = (
+                self.t_dew_mix(fluids, x, p, rule),
+                self.t_bubble_mix(fluids, x, p, rule),
+            ) {
+                return if t >= tdew {
+                    Ok(Phase::Gas)
+                } else if t <= tbub {
+                    Ok(Phase::Liquid)
+                } else {
+                    Ok(Phase::TwoPhase)
+                };
+            }
+        }
+        Ok(Phase::Gas)
     }
 
     fn t_dew_mix(
