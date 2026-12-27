@@ -28,16 +28,16 @@ Cette page exécute la vraie crate **`tesrust` compilée en WebAssembly (`tesrus
 
 Modifie directement le réseau ci-dessous (composants, connexions, pressions, températures) puis clique sur **▶ Résoudre en WASM** :
 
-<textarea id="json-editor" rows="14" style="width:100%;font-family:monospace;font-size:12px;padding:10px;border-radius:6px;background:#0f172a;color:#e2e8f0;border:1px solid #334155;">{
+<textarea id="json-editor" rows="16" style="width:100%;font-family:monospace;font-size:12px;padding:10px;border-radius:6px;background:#0f172a;color:#e2e8f0;border:1px solid #334155;">{
   "Network": { "component_order": ["src", "pump", "snk"] },
   "Component": {
-    "src":  { "class": "Source" },
-    "pump": { "class": "Pump", "eta_s": 0.8 },
-    "snk":  { "class": "Sink" }
+    "src":  { "class": "Source", "label": "src" },
+    "pump": { "class": "Pump",   "label": "pump", "params": { "eta_s": 0.8 } },
+    "snk":  { "class": "Sink",   "label": "snk" }
   },
   "Connection": {
-    "inc":  { "source": "src:out1",  "target": "pump:in1", "m": 1.0, "p": 100000.0, "T": 293.15, "fluid": {"water": 1.0} },
-    "outg": { "source": "pump:out1", "target": "snk:in1",  "p": 1000000.0, "fluid": {"water": 1.0} }
+    "inc":  { "label": "inc",  "source_comp": 0, "source_port": "out1", "target_comp": 1, "target_port": "in1", "m": 1.0, "p": 100000.0, "h": 84000.0, "fluid": { "water": 1.0 } },
+    "outg": { "label": "outg", "source_comp": 1, "source_port": "out1", "target_comp": 2, "target_port": "in1", "p": 1000000.0, "fluid": { "water": 1.0 } }
   }
 }</textarea>
 <div style="margin:8px 0;">
@@ -98,22 +98,26 @@ Modifie directement le réseau ci-dessous (composants, connexions, pressions, te
     };
 
     const solveJson = () => {
-      const src = document.getElementById('json-editor').value;
-      const encoded = encoder.encode(src);
-      const ptr = exp.wasm_in_ptr(encoded.length);
-      new Uint8Array(exp.memory.buffer, ptr, encoded.length).set(encoded);
-      const outLen = exp.wasm_solve_json(encoded.length);
-      const res = JSON.parse(readStr(outLen));
-      if (!res.ok) {
-        document.getElementById('json-out').textContent = 'Erreur : ' + res.error;
-        return;
+      try {
+        const src = document.getElementById('json-editor').value;
+        const encoded = encoder.encode(src);
+        const ptr = exp.wasm_in_ptr(encoded.length);
+        new Uint8Array(exp.memory.buffer, ptr, encoded.length).set(encoded);
+        const outLen = exp.wasm_solve_json(encoded.length);
+        const res = JSON.parse(readStr(outLen));
+        if (!res.ok) {
+          document.getElementById('json-out').textContent = 'Erreur : ' + res.error;
+          return;
+        }
+        document.getElementById('json-out').textContent =
+          `Status: ${res.status}\n` +
+          res.connections.map(c => `  ${c.label.padEnd(8)} | m=${c.m} kg/s | p=${c.p_bar} bar | h=${c.h_kj} kJ/kg`).join('\n');
+        document.getElementById('json-circuit').innerHTML = res.circuit_svg;
+        document.getElementById('json-ph').innerHTML = res.ph_svg;
+        document.getElementById('json-ts').innerHTML = res.ts_svg;
+      } catch (e) {
+        document.getElementById('json-out').textContent = 'Erreur JS/WASM : ' + e;
       }
-      document.getElementById('json-out').textContent =
-        `Status: ${res.status}\n` +
-        res.connections.map(c => `  ${c.label.padEnd(8)} | m=${c.m} kg/s | p=${c.p_bar} bar | h=${c.h_kj} kJ/kg`).join('\n');
-      document.getElementById('json-circuit').innerHTML = res.circuit_svg;
-      document.getElementById('json-ph').innerHTML = res.ph_svg;
-      document.getElementById('json-ts').innerHTML = res.ts_svg;
     };
 
     const updateEjector = () => {

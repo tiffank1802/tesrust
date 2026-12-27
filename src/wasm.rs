@@ -32,6 +32,14 @@ pub extern "C" fn wasm_out_len() -> usize {
     OUT_BUF.with(|b| b.borrow().len())
 }
 
+fn json_f64(v: f64, prec: usize) -> String {
+    if v.is_finite() {
+        format!("{v:.prec$}")
+    } else {
+        "null".to_string()
+    }
+}
+
 fn escape_json(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 16);
     for ch in s.chars() {
@@ -101,7 +109,10 @@ pub extern "C" fn wasm_run_pump(
     let ts_svg = escape_json(&nw.to_ts_svg());
 
     let json = format!(
-        "{{\"status\":\"{status}\",\"h_in_kj\":{h_in:.4},\"h_out_kj\":{h_out:.4},\"power_w\":{p_w:.3},\"circuit_svg\":\"{circuit_svg}\",\"ph_svg\":\"{ph_svg}\",\"ts_svg\":\"{ts_svg}\"}}"
+        "{{\"status\":\"{status}\",\"h_in_kj\":{},\"h_out_kj\":{},\"power_w\":{},\"circuit_svg\":\"{circuit_svg}\",\"ph_svg\":\"{ph_svg}\",\"ts_svg\":\"{ts_svg}\"}}",
+        json_f64(h_in, 4),
+        json_f64(h_out, 4),
+        json_f64(p_w, 3),
     );
     store_output(json)
 }
@@ -142,11 +153,11 @@ pub extern "C" fn wasm_solve_json(len: usize) -> usize {
                 }
                 let b = c.base();
                 conns.push_str(&format!(
-                    "{{\"label\":\"{}\",\"m\":{:.4},\"p_bar\":{:.4},\"h_kj\":{:.3}}}",
+                    "{{\"label\":\"{}\",\"m\":{},\"p_bar\":{},\"h_kj\":{}}}",
                     escape_json(&b.label),
-                    b.m,
-                    b.p / 1e5,
-                    b.h / 1e3
+                    json_f64(b.m, 4),
+                    json_f64(b.p / 1e5, 4),
+                    json_f64(b.h / 1e3, 3),
                 ));
             }
             conns.push(']');
