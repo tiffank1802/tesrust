@@ -6,7 +6,7 @@ Ajoute `tesrust` dans le `Cargo.toml` de ton projet :
 
 ```toml
 [dependencies]
-tesrust = "0.2"
+tesrust = "0.3"
 ```
 
 Par défaut, la crate compile en Rust pur (sans bibliothèque C externe) en s'appuyant sur des crates matures de l'écosystème (`nalgebra`, `nalgebra-sparse`, `rsparse`, `petgraph`, `serde`, `serde_json`, `csv`, `thiserror`), et inclut trois backends fluides natifs : `IF97Backend` (eau/vapeur IAPWS-IF97 Régions 1, 2 & 4), `IncompressibleBackend` (eau, `MEG-40%`, `MPG-40%`, `TherminolVP1`) et `MockFluidBackend`, ainsi que les corrélations `LiBr–H₂O` (Pátek–Klomfar 2006).
@@ -19,7 +19,7 @@ Pour obtenir la **parité numérique réelle avec TESPy `v0.11.4`** (écarts rel
 
 ```toml
 [dependencies]
-tesrust = { version = "0.2", features = ["coolprop"] }
+tesrust = { version = "0.3", features = ["coolprop"] }
 ```
 
 Cette feature lie dynamiquement la bibliothèque partagée C de CoolProp (`libCoolProp.dylib` sur macOS, `libCoolProp.so` sur Linux, `CoolProp.dll` sur Windows).

@@ -22,7 +22,7 @@ Un `Network` stocke :
 | `Network::coolprop()` | Crée un réseau avec `CoolPropBackend` (requiert `--features coolprop`) |
 | `Network::mock()` | Crée un réseau avec `MockFluidBackend` (gaz parfait analytique — tests uniquement) |
 | `Network::with_backend(Box<dyn FluidBackend>)` | Crée un réseau avec un backend personnalisé |
-| `Network::new()` *(déprécié en 0.2)* | Alias déprécié de `Network::mock()` (`Default` retiré pour éviter un mock silencieux) |
+| `Network::new()` *(déprécié en 0.3)* | Alias déprécié de `Network::mock()` (`Default` retiré pour éviter un mock silencieux) |
 | `add_component(comp)` | Ajoute un composant typé et retourne son `CompId` |
 | `add_boxed_component(Box<dyn Component>)` | Ajoute un composant dynamique (utilisé par l'import JSON) |
 | `add_connection(conn)` | Enregistre la connexion et lie automatiquement les ports `in*` / `out*` des composants |

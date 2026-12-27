@@ -14,9 +14,9 @@ An idiomatic Rust port of [TESPy](https://github.com/oemof/tespy) `v0.11.4` (plu
 
 ```toml
 [dependencies]
-tesrust = "0.2"
+tesrust = "0.3"
 # Or with CoolProp FFI (requires libCoolProp at link time):
-# tesrust = { version = "0.2", features = ["coolprop"] }
+# tesrust = { version = "0.3", features = ["coolprop"] }
 ```
 
 Always choose the fluid backend explicitly when creating a `Network`:
@@ -29,7 +29,7 @@ Always choose the fluid backend explicitly when creating a `Network`:
 | `Network::mock()` | `MockFluidBackend` (ideal gas — tests only) | `"water"`, `"air"`, `"R134a"`, `"H2O"`, `"H2"`, `"O2"`, `"N2"`, `"CO2"`, `"CH4"` |
 | `Network::with_backend(...)` | Any `Box<dyn FluidBackend>` | Backend-dependent |
 
-> `Network::new()` is deprecated in `0.2.0` because it selects the non-physical ideal-gas `MockFluidBackend`. Unsupported fluids return an `Err` on all backends.
+> `Network::new()` is deprecated in `0.3.0` because it selects the non-physical ideal-gas `MockFluidBackend`. Unsupported fluids return an `Err` on all backends.
 
 ```rust
 use tesrust::components::{CompId, CompVar, Pump, Sink, Source};

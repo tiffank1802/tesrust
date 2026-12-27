@@ -285,12 +285,12 @@ impl Network {
 
     /// Create an empty network with the ideal-gas [`MockFluidBackend`].
     ///
-    /// Deprecated since `0.2.0` because its name hides the non-physical mock
+    /// Deprecated since `0.3.0` because its name hides the non-physical mock
     /// backend. Use [`Network::if97`], [`Network::incompressible`],
     /// `Network::coolprop` (`--features coolprop`), [`Network::mock`], or
     /// [`Network::with_backend`] instead.
     #[deprecated(
-        since = "0.2.0",
+        since = "0.3.0",
         note = "Network::new() uses the ideal-gas MockFluidBackend; use Network::if97(), Network::coolprop(), Network::incompressible(), Network::mock(), or Network::with_backend(...) instead"
     )]
     #[allow(clippy::new_without_default)]
