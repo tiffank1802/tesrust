@@ -151,7 +151,7 @@ impl Component for Turbine {
                 let h_out_s = backend
                     .isentropic(fluid, p_in, h_in, p_out, rule)
                     .ok()?;
-                Some((h_out - h_in) * self.eta_s - (h_out_s - h_in))
+                Some((h_out - h_in) - (h_out_s - h_in) * self.eta_s)
             }
             EquationKey::PressureRatio => {
                 let pr = self.pr?;

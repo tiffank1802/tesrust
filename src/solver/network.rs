@@ -311,65 +311,154 @@ impl Network {
     /// copies known values across the mass-flow equalities, so the Newton
     /// solver starts from a structurally consistent guess.
     fn presolve(&mut self) -> Result<()> {
-        // 1. Propagate mass flow through each component's mass-flow equality:
-        //    if an inlet mass flow is known, set the outlet to the same value.
-        //    Collect (inlet, outlet) pairs from the components first, then apply
-        //    the mutations without holding an immutable borrow across them.
+        use crate::components::EquationKey;
+
+        // Collect structural links once.
         let mut mass_links: Vec<(ConnId, ConnId)> = Vec::new();
+        let mut p_eq_links: Vec<(ConnId, ConnId)> = Vec::new();
+        let mut h_eq_links: Vec<(ConnId, ConnId)> = Vec::new();
+        let mut pr_links: Vec<(ConnId, ConnId, f64)> = Vec::new();
+
         for comp in self.components.iter() {
-            for key in comp.equation_keys() {
-                if key != crate::components::EquationKey::MassFlowEquality {
-                    continue;
-                }
-                for &inc in comp.base().inl.iter() {
-                    for &out in comp.base().outl.iter() {
-                        mass_links.push((inc, out));
+            let keys = comp.equation_keys();
+            let inl = &comp.base().inl;
+            let outl = &comp.base().outl;
+            for key in keys {
+                match key {
+                    EquationKey::MassFlowEquality => {
+                        for &inc in inl {
+                            for &out in outl {
+                                mass_links.push((inc, out));
+                            }
+                        }
                     }
+                    EquationKey::PressureEquality => {
+                        for (&inc, &out) in inl.iter().zip(outl.iter()) {
+                            p_eq_links.push((inc, out));
+                        }
+                    }
+                    EquationKey::EnergyBalance
+                        if matches!(comp.kind(), "Valve" | "CycleCloser") =>
+                    {
+                        for (&inc, &out) in inl.iter().zip(outl.iter()) {
+                            h_eq_links.push((inc, out));
+                        }
+                    }
+                    EquationKey::PressureRatio if comp.kind() == "CycleCloser" => {
+                        for (&inc, &out) in inl.iter().zip(outl.iter()) {
+                            p_eq_links.push((inc, out));
+                        }
+                    }
+                    EquationKey::PressureRatio => {
+                        if let Some(pr) = comp
+                            .base()
+                            .params
+                            .get("pr")
+                            .and_then(|d| d.val_si)
+                            .filter(|v| v.is_finite() && *v != 0.0)
+                        {
+                            for (&inc, &out) in inl.iter().zip(outl.iter()) {
+                                pr_links.push((inc, out, pr));
+                            }
+                        }
+                    }
+                    _ => {}
                 }
-            }
-        }
-        for (inc, out) in mass_links {
-            let m_in = self.connection(inc).base().m;
-            if !m_in.is_nan() {
-                self.connection_mut(out).base_mut().m = m_in;
             }
         }
 
-        // 2. Anchor enthalpy from the various property specifications. Each
-        //    spec that determines `h` (T, v, x, T_dew, T_bubble) is resolved
-        //    via the backend when the pressure and fluid are known.
-        let backend = self.backend.as_ref();
-        for conn in self.connections.iter_mut() {
-            // Compute the resolved enthalpy (immutable) before mutating.
-            let resolved: Option<f64> = {
-                let b = conn.base();
-                if b.h.is_nan() && b.spec.p {
-                    if b.spec.t {
-                        conn.h_from_t_resolved(backend, b.t_spec)
-                    } else if b.spec.v {
-                        conn.h_from_v(backend)
-                    } else if b.spec.x {
-                        conn.h_from_x(backend)
-                    } else if b.spec.td_dew {
-                        conn.h_from_td_dew(backend)
-                    } else if b.spec.td_bubble {
-                        conn.h_from_td_bubble(backend)
+        // Fixed-point propagation across closed loops and chains.
+        let max_passes = (self.connections.len() + 1) * 2;
+        for _ in 0..max_passes {
+            let mut changed = false;
+
+            // 1. Mass flow propagation (bidirectional).
+            for &(inc, out) in &mass_links {
+                let m_in = self.connection(inc).base().m;
+                let m_out = self.connection(out).base().m;
+                if m_in.is_finite() && m_out.is_nan() {
+                    self.connection_mut(out).base_mut().m = m_in;
+                    changed = true;
+                } else if m_out.is_finite() && m_in.is_nan() {
+                    self.connection_mut(inc).base_mut().m = m_out;
+                    changed = true;
+                }
+            }
+
+            // 2. Pressure propagation via equalities and pressure ratios.
+            for &(inc, out) in &p_eq_links {
+                let p_in = self.connection(inc).base().p;
+                let p_out = self.connection(out).base().p;
+                if p_in.is_finite() && p_out.is_nan() {
+                    self.connection_mut(out).base_mut().p = p_in;
+                    changed = true;
+                } else if p_out.is_finite() && p_in.is_nan() {
+                    self.connection_mut(inc).base_mut().p = p_out;
+                    changed = true;
+                }
+            }
+            for &(inc, out, pr) in &pr_links {
+                let p_in = self.connection(inc).base().p;
+                let p_out = self.connection(out).base().p;
+                if p_in.is_finite() && p_out.is_nan() {
+                    self.connection_mut(out).base_mut().p = p_in * pr;
+                    changed = true;
+                } else if p_out.is_finite() && p_in.is_nan() {
+                    self.connection_mut(inc).base_mut().p = p_out / pr;
+                    changed = true;
+                }
+            }
+
+            // 3. Anchor enthalpy from property specs once pressure is known.
+            let backend = self.backend.as_ref();
+            for conn in self.connections.iter_mut() {
+                let resolved: Option<f64> = {
+                    let b = conn.base();
+                    if b.h.is_nan() && b.p.is_finite() {
+                        if b.spec.t {
+                            conn.h_from_t_resolved(backend, b.t_spec)
+                        } else if b.spec.v {
+                            conn.h_from_v(backend)
+                        } else if b.spec.x {
+                            conn.h_from_x(backend)
+                        } else if b.spec.td_dew {
+                            conn.h_from_td_dew(backend)
+                        } else if b.spec.td_bubble {
+                            conn.h_from_td_bubble(backend)
+                        } else {
+                            None
+                        }
                     } else {
                         None
                     }
-                } else {
-                    None
+                };
+                if let Some(h) = resolved {
+                    conn.base_mut().h = h;
+                    conn.base_mut().spec.h = true;
+                    changed = true;
                 }
-            };
-            if let Some(h) = resolved {
-                conn.base_mut().h = h;
-                conn.base_mut().spec.h = true;
+            }
+
+            // 4. Enthalpy propagation via equalities (Valve, CycleCloser).
+            for &(inc, out) in &h_eq_links {
+                let h_in = self.connection(inc).base().h;
+                let h_out = self.connection(out).base().h;
+                if h_in.is_finite() && h_out.is_nan() {
+                    self.connection_mut(out).base_mut().h = h_in;
+                    changed = true;
+                } else if h_out.is_finite() && h_in.is_nan() {
+                    self.connection_mut(inc).base_mut().h = h_out;
+                    changed = true;
+                }
+            }
+
+            if !changed {
+                break;
             }
         }
 
-        // 3. Resolve reference specifications (Ref): a referenced known value
-        //    is written into the target connection. Compute the writes first,
-        //    then apply them.
+        // 5. Resolve reference specifications (Ref): a referenced known value
+        //    is written into the target connection.
         let mut ref_writes: Vec<(ConnId, f64)> = Vec::new();
         for (target, r) in &self.refs {
             let val = self.connection(r.obj).base().m;

@@ -123,6 +123,7 @@ extern "C" {
     ) -> c_long;
 
     /// Humid-air property lookup: `HAPropsSI(Output, N1, P1, N2, P2, N3, P3)`.
+    #[allow(dead_code)]
     fn ha_props_si(
         output: *const c_char,
         n1: *const c_char,
@@ -297,9 +298,13 @@ impl CoolPropBackend {
             }
         }
 
-        let pair = Self::input_pair(input_pair)?;
-        let v1v = v1;
-        let v2v = v2;
+        let (pair_name, v1v, v2v) = match input_pair {
+            "PT" => ("PT_INPUTS", v1, v2),
+            "PH" => ("HmassP_INPUTS", v2, v1),
+            "PQ" => ("PQ_INPUTS", v1, v2),
+            other => (other, v1, v2),
+        };
+        let pair = Self::input_pair(pair_name)?;
         let mut t = 0.0f64;
         let mut p = 0.0f64;
         let mut rhomolar = 0.0f64;
@@ -450,6 +455,7 @@ impl FluidBackend for CoolPropBackend {
         self.props_si("cpmass", "P", p, "T", t, fluid)
     }
 
+    #[allow(dead_code)]
     fn ha_props_si(
         &self,
         output: &str,
@@ -506,6 +512,9 @@ impl FluidBackend for CoolPropBackend {
         t: f64,
         _rule: MixingRule,
     ) -> Result<f64> {
+        if fluids.len() == 1 {
+            return self.h_pt(fluids[0], p, t);
+        }
         let (_, _, _, h, _, _) = self.update_common(fluids, x, "PT", p, t)?;
         Ok(h)
     }

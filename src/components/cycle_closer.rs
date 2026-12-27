@@ -48,9 +48,9 @@ impl Component for CycleCloser {
     }
 
     fn equation_keys(&self) -> Vec<EquationKey> {
+        // In TESPy, CycleCloser intentionally omits mass_flow and fluid
+        // constraints so closed loops are not over-determined.
         vec![
-            EquationKey::MassFlowEquality,
-            EquationKey::FluidEquality,
             EquationKey::EnergyBalance,
             EquationKey::PressureRatio,
         ]

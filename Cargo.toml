@@ -4,7 +4,18 @@ version = "0.1.0"
 edition = "2021"
 description = "A Rust port of TESPy v0.11.4 — thermodynamic cycle simulation"
 license = "MIT"
+readme = "README.md"
+repository = "https://github.com/tiffank1802/tesrust"
+keywords = ["thermodynamics", "tespy", "simulation", "energy", "coolprop"]
+categories = ["science", "simulation"]
 rust-version = "1.75"
+exclude = [
+    "ARCHITECTURE.md",
+    "PARITY.md",
+    "DIRECTIVES.md",
+    "tools/_probe_vc.py",
+    "tools/gen_reference.py",
+]
 
 [dependencies]
 

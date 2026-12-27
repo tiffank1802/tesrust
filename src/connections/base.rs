@@ -154,14 +154,6 @@ impl Connection {
     pub fn set_t(&mut self, t_si: f64) {
         self.base.t_spec = t_si;
         self.base.spec.t = true;
-        // Temperature anchors the enthalpy: resolve h now if p and fluid are
-        // known, otherwise defer.
-        if !self.base.p.is_nan() && !self.base.fluid.is_empty() {
-            if let Some(h) = self.h_from_t(t_si) {
-                self.base.h = h;
-                self.base.spec.h = true;
-            }
-        }
     }
 
     /// Set the specific-volume specification (m³/kg).
