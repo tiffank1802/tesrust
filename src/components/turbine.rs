@@ -13,6 +13,8 @@
 //! - pressure ratio (when set): `p_out - pr * p_in = 0`
 
 use super::base::{Component, ComponentBase, CompId, CompVar, EquationKey};
+use super::turbomachinery::stodola_cone_const;
+use crate::characteristics::CharLine;
 use crate::connections::Connection;
 use crate::data::SimpleDataContainer;
 use crate::fluid::{FluidBackend, MixingRule};
@@ -25,6 +27,14 @@ pub struct Turbine {
     pub eta_s: f64,
     /// Pressure ratio `p_out / p_in` (dimensionless, optional).
     pub pr: Option<f64>,
+    /// Optional Stodola's cone-law constant for offdesign.
+    pub cone: Option<f64>,
+    /// Optional isentropic efficiency characteristic curve `eta_s = eta_s_design * f(m / m_design)`.
+    pub eta_s_char: Option<CharLine>,
+    /// Design isentropic efficiency used with `eta_s_char`.
+    pub eta_s_design: f64,
+    /// Design mass flow rate used with `eta_s_char`, kg/s.
+    pub m_design: f64,
     /// Power output, W.
     pub power: f64,
 }
@@ -45,6 +55,10 @@ impl Turbine {
             base,
             eta_s: f64::NAN,
             pr: None,
+            cone: None,
+            eta_s_char: None,
+            eta_s_design: f64::NAN,
+            m_design: 1.0,
             power: f64::NAN,
         }
     }
@@ -52,6 +66,7 @@ impl Turbine {
     /// Set the isentropic efficiency.
     pub fn set_eta_s(&mut self, eta_s: f64) {
         self.eta_s = eta_s;
+        self.eta_s_char = None;
         self.base.params.set(
             "eta_s",
             SimpleDataContainer::with_value(eta_s, eta_s, None),
@@ -65,6 +80,30 @@ impl Turbine {
             "pr",
             SimpleDataContainer::with_value(pr, pr, None),
         );
+    }
+
+    /// Set Stodola's cone-law constant (activates [`EquationKey::ConeLaw`]).
+    pub fn set_cone(&mut self, cone: f64) {
+        self.cone = Some(cone);
+        self.base.params.set(
+            "cone",
+            SimpleDataContainer::with_value(cone, cone, None),
+        );
+    }
+
+    /// Compute Stodola's cone-law constant from the current connected state.
+    pub fn calc_cone_const(&self, conns: &[Connection], backend: &dyn FluidBackend) -> Option<f64> {
+        let i = &conns[self.base.inlet()?.0];
+        let o = &conns[self.base.outlet()?.0];
+        stodola_cone_const(i, o, backend)
+    }
+
+    /// Activate an offdesign `eta_s_char` characteristic curve.
+    pub fn set_eta_s_char(&mut self, line: CharLine, eta_s_design: f64, m_design: f64) {
+        self.eta_s = f64::NAN;
+        self.eta_s_char = Some(line);
+        self.eta_s_design = eta_s_design;
+        self.m_design = m_design;
     }
 
     /// Set the power.
@@ -104,10 +143,17 @@ impl Component for Turbine {
             EquationKey::MassFlowEquality,
             EquationKey::FluidEquality,
             EquationKey::EnergyBalance,
-            EquationKey::IsentropicEfficiency,
         ];
+        if self.eta_s_char.is_some() {
+            keys.push(EquationKey::EtaSChar);
+        } else {
+            keys.push(EquationKey::IsentropicEfficiency);
+        }
         if self.pr.is_some() {
             keys.push(EquationKey::PressureRatio);
+        }
+        if self.cone.is_some() {
+            keys.push(EquationKey::ConeLaw);
         }
         keys
     }
@@ -153,9 +199,24 @@ impl Component for Turbine {
                     .ok()?;
                 Some((h_out - h_in) - (h_out_s - h_in) * self.eta_s)
             }
+            EquationKey::EtaSChar => {
+                let line = self.eta_s_char.as_ref()?;
+                let fluid = ci.base().fluid.fluids.first()?;
+                let h_out_s = backend
+                    .isentropic(fluid, p_in, h_in, p_out, MixingRule::IDEAL_COND)
+                    .ok()?;
+                let f = line.evaluate(m_in / self.m_design.max(1e-12)).ok()?;
+                let eta_eff = (self.eta_s_design * f).clamp(0.05, 1.0);
+                Some((h_out - h_in) - (h_out_s - h_in) * eta_eff)
+            }
             EquationKey::PressureRatio => {
                 let pr = self.pr?;
                 Some(p_out - pr * p_in)
+            }
+            EquationKey::ConeLaw => {
+                let cone = self.cone?;
+                let c_cur = stodola_cone_const(ci, co, backend)?;
+                Some(c_cur - cone)
             }
             _ => None,
         }
@@ -202,10 +263,35 @@ impl Component for Turbine {
                 }
                 v
             }
+            EquationKey::EtaSChar => {
+                let mut v = Vec::new();
+                if let Some(i) = i {
+                    v.push((i, crate::units::Quantity::MassFlow));
+                    v.push((i, crate::units::Quantity::Pressure));
+                    v.push((i, crate::units::Quantity::Enthalpy));
+                }
+                if let Some(o) = o {
+                    v.push((o, crate::units::Quantity::Pressure));
+                    v.push((o, crate::units::Quantity::Enthalpy));
+                }
+                v
+            }
             EquationKey::PressureRatio => {
                 let mut v = Vec::new();
                 if let Some(i) = i {
                     v.push((i, crate::units::Quantity::Pressure));
+                }
+                if let Some(o) = o {
+                    v.push((o, crate::units::Quantity::Pressure));
+                }
+                v
+            }
+            EquationKey::ConeLaw => {
+                let mut v = Vec::new();
+                if let Some(i) = i {
+                    v.push((i, crate::units::Quantity::MassFlow));
+                    v.push((i, crate::units::Quantity::Pressure));
+                    v.push((i, crate::units::Quantity::Enthalpy));
                 }
                 if let Some(o) = o {
                     v.push((o, crate::units::Quantity::Pressure));

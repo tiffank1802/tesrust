@@ -16,6 +16,11 @@ use crate::units::Quantity;
 /// Closure type for evaluating a [`UserDefinedEquation`] residual.
 pub type ResidualFn = Arc<dyn Fn(&[Connection], &dyn FluidBackend) -> f64 + Send + Sync>;
 
+/// Closure type for evaluating a [`UserDefinedEquation`] that also accesses
+/// standalone [`UserDefinedVariable`] values from the network.
+pub type ResidualWithVarsFn =
+    Arc<dyn Fn(&[Connection], &dyn FluidBackend, &[f64]) -> f64 + Send + Sync>;
+
 /// A standalone scalar variable not tied to a connection or component parameter.
 ///
 /// Mirrors `tespy.tools.helpers.UserDefinedVariable`.
@@ -58,8 +63,12 @@ pub struct UserDefinedEquation {
     pub conns: Vec<ConnId>,
     /// Dependent `(connection, quantity)` pairs for Jacobian sparsity.
     pub deps: Vec<(ConnId, Quantity)>,
-    /// Residual evaluation closure.
+    /// Indices into `Network::user_variables` referenced by this equation.
+    pub user_var_indices: Vec<usize>,
+    /// Residual evaluation closure (connections + backend).
     func: ResidualFn,
+    /// Optional residual closure that also receives `Network::user_variables`.
+    func_with_vars: Option<ResidualWithVarsFn>,
 }
 
 impl fmt::Debug for UserDefinedEquation {
@@ -89,8 +98,52 @@ impl UserDefinedEquation {
             name: name.into(),
             conns,
             deps,
+            user_var_indices: Vec::new(),
             func: Arc::new(func),
+            func_with_vars: None,
         }
+    }
+
+    /// Create a user-defined equation that also depends on standalone
+    /// [`UserDefinedVariable`]s registered via `Network::add_user_variable`.
+    pub fn with_user_vars(
+        id: CompId,
+        label: &str,
+        name: impl Into<String>,
+        conns: Vec<ConnId>,
+        deps: Vec<(ConnId, Quantity)>,
+        user_var_indices: Vec<usize>,
+        func: impl Fn(&[Connection], &dyn FluidBackend, &[f64]) -> f64 + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            base: ComponentBase::new(id, label),
+            name: name.into(),
+            conns,
+            deps,
+            user_var_indices,
+            func: Arc::new(|_, _| 0.0),
+            func_with_vars: Some(Arc::new(func)),
+        }
+    }
+
+    /// Evaluate the residual given connections, backend, and current values of
+    /// `Network::user_variables`.
+    pub fn eval_with_user_vars(
+        &self,
+        conns: &[Connection],
+        backend: &dyn FluidBackend,
+        user_vars: &[f64],
+    ) -> f64 {
+        if let Some(ref f) = self.func_with_vars {
+            f(conns, backend, user_vars)
+        } else {
+            (self.func)(conns, backend)
+        }
+    }
+
+    /// Whether this equation depends on any standalone `UserDefinedVariable`.
+    pub fn uses_user_vars(&self) -> bool {
+        self.func_with_vars.is_some()
     }
 }
 

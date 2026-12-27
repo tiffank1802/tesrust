@@ -22,12 +22,18 @@ pub struct HAConnection {
     pub base: ConnectionBase,
     /// Humidity ratio `w` (kg water / kg dry air).
     pub w: f64,
+    /// Whether `w` was explicitly specified by the user.
+    pub spec_w: bool,
     /// Dry-air mass flow `mHA`, kg/s.
     pub mha: f64,
     /// Water mass flow `mH2O`, kg/s.
     pub mh2o: f64,
-    /// Derived ratio `r`.
+    /// Relative humidity `r` (0..1) or derived mass ratio.
     pub r: f64,
+    /// Specified relative humidity `r_spec` (0..1) when `spec_r` is true.
+    pub r_spec: f64,
+    /// Whether relative humidity was explicitly specified by the user.
+    pub spec_r: bool,
 }
 
 impl HAConnection {
@@ -41,9 +47,12 @@ impl HAConnection {
         HAConnection {
             base: ConnectionBase::new(id, label, source, target),
             w: f64::NAN,
+            spec_w: false,
             mha: f64::NAN,
             mh2o: f64::NAN,
             r: f64::NAN,
+            r_spec: f64::NAN,
+            spec_r: false,
         }
     }
 
@@ -56,9 +65,83 @@ impl HAConnection {
         &mut self.base
     }
 
-    /// Set the humidity ratio specification.
+    /// Set total mass flow (kg/s).
+    pub fn set_m(&mut self, m: f64) {
+        self.base.m = m;
+        self.base.spec.m = true;
+    }
+
+    /// Set pressure (Pa).
+    pub fn set_p(&mut self, p: f64) {
+        self.base.p = p;
+        self.base.spec.p = true;
+    }
+
+    /// Set enthalpy (J/kg dry air).
+    pub fn set_h(&mut self, h: f64) {
+        self.base.h = h;
+        self.base.spec.h = true;
+    }
+
+    /// Set temperature specification (K).
+    pub fn set_t(&mut self, t: f64) {
+        self.base.t_spec = t;
+        self.base.spec.t = true;
+    }
+
+    /// Set the humidity ratio specification (kg H2O / kg dry air).
     pub fn set_w(&mut self, w: f64) {
         self.w = w;
+        self.spec_w = true;
+    }
+
+    /// Set the relative humidity specification (`0.0..=1.0`).
+    pub fn set_r(&mut self, r: f64) {
+        self.r_spec = r;
+        self.spec_r = true;
+    }
+
+    /// Resolve psychrometric state (`w`, `h`, `T`, `r`, `mHA`, `mH2O`) using `HAPropsSI`.
+    pub fn resolve_from_backend(&mut self, backend: &dyn FluidBackend) {
+        let p = self.base.p;
+        if !p.is_finite() {
+            return;
+        }
+        // 1. Resolve `w` from `(p, T, R)` if `r_spec` and `t_spec` are given.
+        if self.w.is_nan() && self.spec_r && self.base.spec.t && self.base.t_spec.is_finite() {
+            if let Ok(w) = backend.ha_props_si("W", "P", p, "T", self.base.t_spec, "R", self.r_spec)
+            {
+                if w.is_finite() {
+                    self.w = w;
+                }
+            }
+        }
+        // 2. Resolve `h` from `(p, T, W)` if `t_spec` and `w` are known.
+        if self.base.h.is_nan() && self.base.spec.t && self.base.t_spec.is_finite() && self.w.is_finite() {
+            if let Ok(h) = backend.ha_props_si("H", "P", p, "T", self.base.t_spec, "W", self.w) {
+                if h.is_finite() {
+                    self.base.h = h;
+                    self.base.spec.h = true;
+                }
+            }
+        }
+        // 3. Populate derived `T`, `r`, `mHA`, `mH2O`.
+        if self.base.h.is_finite() && self.w.is_finite() {
+            if let Ok(t) = backend.ha_props_si("T", "P", p, "H", self.base.h, "W", self.w) {
+                self.base.t = t;
+            }
+            if let Ok(v) = backend.ha_props_si("V", "P", p, "H", self.base.h, "W", self.w) {
+                self.base.v = v;
+            }
+            if let Ok(rh) = backend.ha_props_si("R", "P", p, "H", self.base.h, "W", self.w) {
+                self.r = rh;
+            }
+        }
+        if self.base.m.is_finite() && self.w.is_finite() {
+            let mh2o = self.base.m * self.w / (1.0 + self.w);
+            self.mh2o = mh2o;
+            self.mha = self.base.m - mh2o;
+        }
     }
 
     /// Resolve the derived air/water mass flows from the total mass flow and

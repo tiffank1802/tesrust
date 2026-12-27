@@ -10,7 +10,10 @@
 //! - enthalpy equality: `h_out - h_in = 0`
 //! - pressure ratio (when set): `p_out - pr * p_in = 0`
 
+use std::f64::consts::PI;
+
 use super::base::{Component, ComponentBase, CompId, EquationKey};
+use super::pipe::mean_specific_volume;
 use crate::connections::Connection;
 use crate::data::SimpleDataContainer;
 use crate::fluid::FluidBackend;
@@ -21,6 +24,8 @@ pub struct Valve {
     pub base: ComponentBase,
     /// Pressure ratio `p_out / p_in` (dimensionless, optional).
     pub pr: Option<f64>,
+    /// Hydraulic resistance factor `zeta` (TESPy convention, optional).
+    pub zeta: Option<f64>,
 }
 
 impl Valve {
@@ -31,7 +36,15 @@ impl Valve {
             "pr",
             SimpleDataContainer::with_value(f64::NAN, f64::NAN, None),
         );
-        Valve { base, pr: None }
+        base.params.set(
+            "zeta",
+            SimpleDataContainer::with_value(f64::NAN, f64::NAN, None),
+        );
+        Valve {
+            base,
+            pr: None,
+            zeta: None,
+        }
     }
 
     /// Set the pressure ratio.
@@ -41,6 +54,33 @@ impl Valve {
             "pr",
             SimpleDataContainer::with_value(pr, pr, None),
         );
+    }
+
+    /// Clear the pressure ratio (e.g. when switching to `zeta` in offdesign).
+    pub fn clear_pr(&mut self) {
+        self.pr = None;
+    }
+
+    /// Set the hydraulic resistance coefficient `zeta`.
+    pub fn set_zeta(&mut self, zeta: f64) {
+        self.zeta = Some(zeta);
+        self.base.params.set(
+            "zeta",
+            SimpleDataContainer::with_value(zeta, zeta, None),
+        );
+    }
+
+    /// Compute `zeta` at the current operating state.
+    pub fn calc_zeta(&self, conns: &[Connection], backend: &dyn FluidBackend) -> Option<f64> {
+        let i = &conns[self.base.inlet()?.0];
+        let o = &conns[self.base.outlet()?.0];
+        let v_mean = mean_specific_volume(i, o, backend)?;
+        let m = i.base().m;
+        let denom = 8.0 * m * m.abs() * v_mean / (PI * PI);
+        if denom.abs() < 1e-30 {
+            return None;
+        }
+        Some((i.base().p - o.base().p) / denom)
     }
 }
 
@@ -70,6 +110,9 @@ impl Component for Valve {
         if self.pr.is_some() {
             keys.push(EquationKey::PressureRatio);
         }
+        if self.zeta.is_some() {
+            keys.push(EquationKey::Zeta);
+        }
         keys
     }
 
@@ -77,7 +120,7 @@ impl Component for Valve {
         &self,
         key: &EquationKey,
         conns: &[Connection],
-        _backend: &dyn FluidBackend,
+        backend: &dyn FluidBackend,
     ) -> Option<f64> {
         let i = self.base.inlet()?;
         let o = self.base.outlet()?;
@@ -107,6 +150,12 @@ impl Component for Valve {
             EquationKey::PressureRatio => {
                 let pr = self.pr?;
                 Some(p_out - pr * p_in)
+            }
+            EquationKey::Zeta => {
+                let zeta = self.zeta?;
+                let v_mean = mean_specific_volume(ci, co, backend)?;
+                let dp = zeta * 8.0 * m_in * m_in.abs() * v_mean / (PI * PI);
+                Some((p_in - p_out) - dp)
             }
             _ => None,
         }
@@ -147,6 +196,19 @@ impl Component for Valve {
                 }
                 if let Some(o) = o {
                     v.push((o, crate::units::Quantity::Pressure));
+                }
+                v
+            }
+            EquationKey::Zeta => {
+                let mut v = Vec::new();
+                if let Some(i) = i {
+                    v.push((i, crate::units::Quantity::MassFlow));
+                    v.push((i, crate::units::Quantity::Pressure));
+                    v.push((i, crate::units::Quantity::Enthalpy));
+                }
+                if let Some(o) = o {
+                    v.push((o, crate::units::Quantity::Pressure));
+                    v.push((o, crate::units::Quantity::Enthalpy));
                 }
                 v
             }

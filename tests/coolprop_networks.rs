@@ -1057,3 +1057,218 @@ fn coolprop_fuel_cell_electrolyzer_and_turbine_generator_solve_end_to_end() {
     assert!(p_turb < -1_000_000.0);
     assert!((e_elec - (-p_turb) * 0.96).abs() < 1e-2, "p_turb={p_turb}, e_elec={e_elec}");
 }
+
+#[test]
+fn cycle1_live_ref_between_unknowns_and_user_defined_variable() {
+    use tesrust::components::UserDefinedVariable;
+
+    let mut nw = Network::new();
+    let s1 = nw.add_component(Source::new(CompId(0), "s1"));
+    let p1 = nw.add_component(Pump::new(CompId(1), "p1"));
+    let k1 = nw.add_component(Sink::new(CompId(2), "k1"));
+    let s2 = nw.add_component(Source::new(CompId(3), "s2"));
+    let p2 = nw.add_component(Pump::new(CompId(4), "p2"));
+    let k2 = nw.add_component(Sink::new(CompId(5), "k2"));
+
+    let water = FluidComposition::from_map(&[("water".into(), 1.0)]);
+    let mut c0 = Connection::new(ConnectionBase::new(ConnId(0), "c0", (s1, "out1".into()), (p1, "in1".into())));
+    c0.set_m(1.0); c0.set_p(1e5); c0.set_t(293.15); c0.base_mut().fluid = water.clone();
+    let mut c1 = Connection::new(ConnectionBase::new(ConnId(1), "c1", (p1, "out1".into()), (k1, "in1".into())));
+    c1.base_mut().fluid = water.clone(); // p FREE
+
+    let mut c2 = Connection::new(ConnectionBase::new(ConnId(2), "c2", (s2, "out1".into()), (p2, "in1".into())));
+    c2.set_m(1.0); c2.set_p(1e5); c2.set_t(293.15); c2.base_mut().fluid = water.clone();
+    let mut c3 = Connection::new(ConnectionBase::new(ConnId(3), "c3", (p2, "out1".into()), (k2, "in1".into())));
+    c3.base_mut().fluid = water; // p FREE, constrained by live Ref to c1
+
+    for c in [c0, c1, c2, c3] {
+        nw.add_connection(c);
+    }
+    nw.components[1].as_any_mut().downcast_mut::<Pump>().unwrap().set_eta_s(0.8);
+    nw.components[4].as_any_mut().downcast_mut::<Pump>().unwrap().set_eta_s(0.8);
+
+    // Live Ref between two UNKNOWNS: c3.p = 2.0 * c1.p
+    nw.add_ref(ConnId(3), Ref::with_quantity(ConnId(1), Quantity::Pressure, 2.0, 0.0));
+
+    // Standalone UserDefinedVariable `p_sum` constrained by two UDEs:
+    //   p_sum = 15 bar, and c1.p + c3.p = p_sum -> c1.p = 5 bar, c3.p = 10 bar.
+    let uv = nw.add_user_variable(UserDefinedVariable::new("p_sum", 10e5, 1e5, 50e5));
+    nw.add_component(UserDefinedEquation::with_user_vars(
+        CompId(6),
+        "ude_sum",
+        "sum_eq",
+        vec![ConnId(1), ConnId(3)],
+        vec![(ConnId(1), Quantity::Pressure), (ConnId(3), Quantity::Pressure)],
+        vec![uv],
+        move |conns, _, uvars| conns[1].base().p + conns[3].base().p - uvars[uv],
+    ));
+    nw.add_component(UserDefinedEquation::with_user_vars(
+        CompId(7),
+        "ude_target",
+        "target_eq",
+        vec![],
+        vec![],
+        vec![uv],
+        move |_, _, uvars| uvars[uv] - 15e5,
+    ));
+
+    assert_eq!(nw.solve("design").unwrap(), Status::Success);
+    assert!((nw.connection(ConnId(1)).base().p - 5e5).abs() < 1e-2);
+    assert!((nw.connection(ConnId(3)).base().p - 10e5).abs() < 1e-2);
+    assert!((nw.user_variables[uv].val - 15e5).abs() < 1e-2);
+}
+
+#[test]
+fn cycle1_pipe_darcy_thermal_loss_and_offdesign_auto_switch() {
+    use tesrust::characteristics::load_default_char_line;
+    use tesrust::components::{CompVar, Pipe, Valve};
+    use tesrust::fluid::IF97Backend;
+    use tesrust::solver::DesignOffdesignRule;
+
+    // 1. Design -> automatic offdesign switching (Pump eta_s_char, Pipe zeta, Valve zeta)
+    let mut nw = Network::with_backend(Box::new(IF97Backend::new()));
+    let s = nw.add_component(Source::new(CompId(0), "s"));
+    let pu = nw.add_component(Pump::new(CompId(1), "pu"));
+    let pipe = nw.add_component(Pipe::new(CompId(2), "pipe"));
+    let v = nw.add_component(Valve::new(CompId(3), "valve"));
+    let k = nw.add_component(Sink::new(CompId(4), "k"));
+    let water = FluidComposition::from_map(&[("water".into(), 1.0)]);
+
+    let mut c0 = Connection::new(ConnectionBase::new(ConnId(0), "c0", (s, "out1".into()), (pu, "in1".into())));
+    c0.set_m(1.0); c0.set_p(1e5); c0.set_t(333.15); c0.base_mut().fluid = water.clone();
+    let mut c1 = Connection::new(ConnectionBase::new(ConnId(1), "c1", (pu, "out1".into()), (pipe, "in1".into())));
+    c1.set_p(10e5); c1.base_mut().fluid = water.clone();
+    let mut c2 = Connection::new(ConnectionBase::new(ConnId(2), "c2", (pipe, "out1".into()), (v, "in1".into())));
+    c2.base_mut().fluid = water.clone();
+    let mut c3 = Connection::new(ConnectionBase::new(ConnId(3), "c3", (v, "out1".into()), (k, "in1".into())));
+    c3.base_mut().fluid = water.clone();
+    for c in [c0, c1, c2, c3] {
+        nw.add_connection(c);
+    }
+
+    nw.components[1].as_any_mut().downcast_mut::<Pump>().unwrap().set_eta_s(0.80);
+    let pp = nw.components[2].as_any_mut().downcast_mut::<Pipe>().unwrap();
+    pp.set_pr(0.95);
+    pp.set_thermal_loss(50.0, 293.15); // 50 W/K loss to 20 C ambient
+    nw.components[3].as_any_mut().downcast_mut::<Valve>().unwrap().set_pr(0.50);
+
+    nw.add_offdesign_rule(DesignOffdesignRule::PumpToEtaSChar(
+        pu,
+        load_default_char_line("Pump", "eta_s_char").unwrap(),
+    ));
+    nw.add_offdesign_rule(DesignOffdesignRule::PipeToZeta(pipe));
+    nw.add_offdesign_rule(DesignOffdesignRule::ValveToZeta(v));
+
+    assert_eq!(nw.solve("design").unwrap(), Status::Success);
+    let q_loss_design = nw.components[2].comp_var_value(CompVar::Heat);
+    assert!(q_loss_design < -1_500.0 && q_loss_design > -2_500.0, "q_loss={q_loss_design}");
+    let dp_pipe_design = nw.connection(ConnId(1)).base().p - nw.connection(ConnId(2)).base().p;
+
+    // Offdesign at 1.2x mass flow: zeta law makes pipe Δp scale ~1.2^2 = 1.44x!
+    nw.connection_mut(ConnId(0)).set_m(1.2);
+    assert_eq!(nw.solve("offdesign").unwrap(), Status::Success);
+    let dp_pipe_off = nw.connection(ConnId(1)).base().p - nw.connection(ConnId(2)).base().p;
+    let ratio = dp_pipe_off / dp_pipe_design;
+    assert!((ratio - 1.44).abs() < 0.05, "expected Δp ratio ~1.44, got {ratio}");
+
+    // 2. Darcy-Weisbach pipe solved end-to-end
+    let mut nw_d = Network::with_backend(Box::new(IF97Backend::new()));
+    let sd = nw_d.add_component(Source::new(CompId(0), "s"));
+    let pd = nw_d.add_component(Pipe::new(CompId(1), "pipe"));
+    let kd = nw_d.add_component(Sink::new(CompId(2), "k"));
+    let mut d0 = Connection::new(ConnectionBase::new(ConnId(0), "in", (sd, "out1".into()), (pd, "in1".into())));
+    d0.set_m(5.0); d0.set_p(5e5); d0.set_t(300.0); d0.base_mut().fluid = water.clone();
+    let mut d1 = Connection::new(ConnectionBase::new(ConnId(1), "out", (pd, "out1".into()), (kd, "in1".into())));
+    d1.base_mut().fluid = water;
+    nw_d.add_connection(d0); nw_d.add_connection(d1);
+    let p_darcy = nw_d.components[1].as_any_mut().downcast_mut::<Pipe>().unwrap();
+    p_darcy.set_darcy(100.0, 0.1, 1e-4);
+    p_darcy.set_q(0.0);
+    assert_eq!(nw_d.solve("design").unwrap(), Status::Success);
+    let dp = nw_d.connection(ConnId(0)).base().p - nw_d.connection(ConnId(1)).base().p;
+    assert!(dp > 1_000.0 && dp < 20_000.0, "Darcy Δp={dp}");
+}
+
+#[cfg(feature = "coolprop")]
+#[test]
+fn cycle1_coolprop_steam_turbine_baumann_cone_turbocompressor_and_humidair() {
+    use tesrust::characteristics::load_default_char_map;
+    use tesrust::components::{CompVar, SteamTurbine, TurboCompressor};
+    use tesrust::connections::HAConnection;
+    use tesrust::fluid::CoolPropBackend;
+    use tesrust::solver::DesignOffdesignRule;
+
+    // 1. SteamTurbine expanding into wet-steam region + Stodola cone-law offdesign
+    let mut nw_st = Network::with_backend(Box::new(CoolPropBackend::new()));
+    let s = nw_st.add_component(Source::new(CompId(0), "boiler"));
+    let st = nw_st.add_component(SteamTurbine::new(CompId(1), "st"));
+    let k = nw_st.add_component(Sink::new(CompId(2), "cond"));
+    let water = FluidComposition::from_map(&[("water".into(), 1.0)]);
+
+    let mut c0 = Connection::new(ConnectionBase::new(ConnId(0), "in", (s, "out1".into()), (st, "in1".into())));
+    c0.set_m(5.0); c0.set_p(3_000_000.0); c0.set_t(623.15); c0.base_mut().fluid = water.clone();
+    let mut c1 = Connection::new(ConnectionBase::new(ConnId(1), "out", (st, "out1".into()), (k, "in1".into())));
+    c1.set_p(10_000.0); c1.base_mut().fluid = water;
+    nw_st.add_connection(c0); nw_st.add_connection(c1);
+    nw_st.components[1].as_any_mut().downcast_mut::<SteamTurbine>().unwrap().set_eta_s_dry(0.90);
+    nw_st.add_offdesign_rule(DesignOffdesignRule::SteamTurbineToCone(st));
+    nw_st.add_offdesign_rule(DesignOffdesignRule::ReleaseConnSpec(ConnId(0), Quantity::MassFlow));
+
+    assert_eq!(nw_st.solve("design").unwrap(), Status::Success);
+    let p_design = nw_st.components[1].comp_var_value(CompVar::Power);
+    assert!(p_design < -3_000_000.0, "p_design={p_design}");
+    // Verify Baumann wetness reduced actual eta_s below eta_s_dry (0.90)
+    let h_in = nw_st.connection(ConnId(0)).base().h;
+    let h_out = nw_st.connection(ConnId(1)).base().h;
+    let h_out_s = nw_st
+        .backend
+        .isentropic("water", 3_000_000.0, h_in, 10_000.0, tesrust::fluid::MixingRule::IDEAL_COND)
+        .unwrap();
+    let eta_actual = (h_out - h_in) / (h_out_s - h_in);
+    assert!(eta_actual < 0.89 && eta_actual > 0.70, "Baumann eta_actual={eta_actual}");
+
+    // Offdesign: drop inlet pressure to 20 bar -> Stodola cone law reduces mass flow (~2/3 of 5 kg/s)!
+    nw_st.connection_mut(ConnId(0)).set_p(2_000_000.0);
+    nw_st.connection_mut(ConnId(0)).set_t(623.15);
+    assert_eq!(nw_st.solve("offdesign").unwrap(), Status::Success);
+    let m_off = nw_st.connection(ConnId(0)).base().m;
+    assert!(m_off > 3.1 && m_off < 3.6, "Stodola offdesign m={m_off}");
+
+    // 2. TurboCompressor with real 2D CharMap solved end-to-end on CoolProp air
+    let mut nw_tc = Network::with_backend(Box::new(CoolPropBackend::new()));
+    let sa = nw_tc.add_component(Source::new(CompId(0), "inlet"));
+    let tc = nw_tc.add_component(TurboCompressor::new(CompId(1), "tc"));
+    let ka = nw_tc.add_component(Sink::new(CompId(2), "outlet"));
+    let air = FluidComposition::from_map(&[("air".into(), 1.0)]);
+
+    let mut a0 = Connection::new(ConnectionBase::new(ConnId(0), "a0", (sa, "out1".into()), (tc, "in1".into())));
+    a0.set_m(2.0); a0.set_p(100_000.0); a0.set_t(293.15); a0.base_mut().fluid = air.clone();
+    let mut a1 = Connection::new(ConnectionBase::new(ConnId(1), "a1", (tc, "out1".into()), (ka, "in1".into())));
+    a1.base_mut().fluid = air; // p_out AND h_out BOTH determined by 2D CharMaps!
+    nw_tc.add_connection(a0); nw_tc.add_connection(a1);
+    let tcomp = nw_tc.components[1].as_any_mut().downcast_mut::<TurboCompressor>().unwrap();
+    tcomp.set_igva(1.0);
+    tcomp.set_char_map_eta_s(load_default_char_map("TurboCompressor", "char_map_eta_s").unwrap(), 0.82, 2.0);
+    tcomp.set_char_map_pr(load_default_char_map("TurboCompressor", "char_map_pr").unwrap(), 3.5, 2.0);
+
+    assert_eq!(nw_tc.solve("design").unwrap(), Status::Success);
+    assert!((nw_tc.connection(ConnId(1)).base().p - 350_000.0).abs() < 1e-2);
+    assert!(nw_tc.components[1].comp_var_value(CompVar::Power) > 200_000.0);
+
+    // 3. HAConnection psychrometric unknown `w` solved via HAPropsSI inside Network::solve()
+    let mut nw_ha = Network::with_backend(Box::new(CoolPropBackend::new()));
+    let s_ha = nw_ha.add_component(Source::new(CompId(0), "ha_src"));
+    let k_ha = nw_ha.add_component(Sink::new(CompId(1), "ha_snk"));
+    let mut ha = HAConnection::new(ConnId(0), "humid_air", (s_ha, "out1".into()), (k_ha, "in1".into()));
+    ha.set_m(1.0);
+    ha.set_p(101_325.0);
+    ha.set_h(50_000.0); // 50 kJ/kg_da
+    ha.set_r(0.50);     // 50% RH -> w solved by Newton via HAPropsSI!
+    nw_ha.add_ha_connection(ha);
+
+    assert_eq!(nw_ha.solve("design").unwrap(), Status::Success);
+    let ha_res = &nw_ha.ha_connections[0];
+    assert!(ha_res.w > 0.005 && ha_res.w < 0.02, "solved w={}", ha_res.w);
+    assert!((ha_res.r - 0.50).abs() < 1e-5, "solved RH={}", ha_res.r);
+    assert!(ha_res.base.t > 290.0 && ha_res.base.t < 310.0, "solved T={}", ha_res.base.t);
+}

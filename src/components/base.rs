@@ -304,6 +304,12 @@ pub enum EquationKey {
     HeatEqualityConstraint,
     /// Ejector pressure / entrainment model residual.
     EjectorModel,
+    /// Stodola's cone law for offdesign steam/gas turbines.
+    ConeLaw,
+    /// Hydraulic flow-resistance (`zeta`) pressure-loss equation.
+    Zeta,
+    /// Pipe thermal heat-loss equation (`Q + kA*(T_mean - T_amb) = 0`).
+    ThermalLoss,
 }
 
 impl EquationKey {
@@ -371,6 +377,9 @@ impl EquationKey {
             EquationKey::PowerEqualityConstraint => "power_equality_constraint",
             EquationKey::HeatEqualityConstraint => "heat_equality_constraint",
             EquationKey::EjectorModel => "ejector_model",
+            EquationKey::ConeLaw => "cone",
+            EquationKey::Zeta => "zeta",
+            EquationKey::ThermalLoss => "thermal_loss",
         }
     }
 }

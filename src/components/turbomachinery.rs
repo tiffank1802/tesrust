@@ -1,20 +1,21 @@
-//! Turbomachinery components added in Phase 3: the steam turbine (with
-//! Baumann wetness correction) and the turbo compressor (with 2-D
+//! Turbomachinery components: the steam turbine (with Baumann wetness
+//! correction and Stodola's cone law) and the turbo compressor (with 2-D
 //! characteristic maps).
 //!
 //! Mirrors `tespy.components.turbomachinery.steam_turbine` and
 //! `turbomachinery.turbocompressor`.
 
-use super::base::{Component, ComponentBase, CompId, CompVar, EquationKey};
+use super::base::{CompId, CompVar, Component, ComponentBase, EquationKey};
+use crate::characteristics::CharMap;
 use crate::connections::{ConnId, Connection};
 use crate::data::SimpleDataContainer;
-use crate::fluid::FluidBackend;
+use crate::fluid::{FluidBackend, MixingRule};
 use crate::units::Quantity;
 
 /// A steam turbine with a Baumann wetness correction to the isentropic
-/// efficiency.
+/// efficiency and optional Stodola's cone law (`cone`) for offdesign.
 ///
-/// Ports: one fluid inlet, one fluid outlet.
+/// Ports: one fluid inlet, one fluid outlet, optional power outlet.
 #[derive(Debug, Clone)]
 pub struct SteamTurbine {
     pub base: ComponentBase,
@@ -22,6 +23,12 @@ pub struct SteamTurbine {
     pub eta_s_dry: f64,
     /// Baumann coefficient `alpha`.
     pub alpha: f64,
+    /// Optional pressure ratio `p_out / p_in`.
+    pub pr: Option<f64>,
+    /// Optional Stodola cone-law constant `m * sqrt(T_in) / (p_in * sqrt(1 - pr^2))`.
+    pub cone: Option<f64>,
+    /// Power output, W (negative in TESPy convention).
+    pub power: f64,
 }
 
 impl SteamTurbine {
@@ -30,7 +37,15 @@ impl SteamTurbine {
         let mut base = ComponentBase::new(id, label);
         base.params.set("eta_s_dry", SimpleDataContainer::with_value(0.9, 0.9, None));
         base.params.set("alpha", SimpleDataContainer::with_value(1.1, 1.1, None));
-        SteamTurbine { base, eta_s_dry: 0.9, alpha: 1.1 }
+        base.params.set("P", SimpleDataContainer::with_value(f64::NAN, f64::NAN, None));
+        SteamTurbine {
+            base,
+            eta_s_dry: 0.9,
+            alpha: 1.1,
+            pr: None,
+            cone: None,
+            power: f64::NAN,
+        }
     }
     /// Set the dry isentropic efficiency.
     pub fn set_eta_s_dry(&mut self, e: f64) {
@@ -42,14 +57,36 @@ impl SteamTurbine {
         self.alpha = a;
         self.base.params.set("alpha", SimpleDataContainer::with_value(a, a, None));
     }
+    /// Set the pressure ratio `p_out / p_in`.
+    pub fn set_pr(&mut self, pr: f64) {
+        self.pr = Some(pr);
+        self.base.params.set("pr", SimpleDataContainer::with_value(pr, pr, None));
+    }
+    /// Set Stodola's cone-law constant (activates [`EquationKey::ConeLaw`]).
+    pub fn set_cone(&mut self, cone: f64) {
+        self.cone = Some(cone);
+        self.base.params.set("cone", SimpleDataContainer::with_value(cone, cone, None));
+    }
+    /// Set the power output (W).
+    pub fn set_power(&mut self, power: f64) {
+        self.power = power;
+        self.base.power = Some(power);
+        self.base.params.set("P", SimpleDataContainer::with_value(power, power, None));
+    }
+    /// Compute Stodola's cone-law constant from the current connected state.
+    pub fn calc_cone_const(&self, conns: &[Connection], backend: &dyn FluidBackend) -> Option<f64> {
+        let i = &conns[self.base.inlet()?.0];
+        let o = &conns[self.base.outlet()?.0];
+        stodola_cone_const(i, o, backend)
+    }
 
-    /// The average wetness `y_m = ((1-x_in)+(1-x_out))/2`.
+    /// The average wetness `y_m = ((1 - x_in) + (1 - x_out)) / 2`.
     fn average_wetness(&self, conns: &[Connection], backend: &dyn FluidBackend) -> Option<f64> {
-        let i = &conns[self.base.inl[0].0];
-        let o = &conns[self.base.outl[0].0];
-        let x_in = quality(i, backend)?;
-        let x_out = quality(o, backend)?;
-        Some(1.0 - (x_in + x_out) / 2.0)
+        let i = &conns[self.base.inl.first()?.0];
+        let o = &conns[self.base.outl.first()?.0];
+        let x_in = steam_quality(i, backend)?;
+        let x_out = steam_quality(o, backend)?;
+        Some((1.0 - (x_in + x_out) * 0.5).clamp(0.0, 1.0))
     }
 }
 
@@ -70,11 +107,19 @@ impl Component for SteamTurbine {
         self
     }
     fn equation_keys(&self) -> Vec<EquationKey> {
-        vec![
+        let mut keys = vec![
             EquationKey::MassFlowEquality,
+            EquationKey::FluidEquality,
             EquationKey::EnergyBalance,
             EquationKey::EtaSWet,
-        ]
+        ];
+        if self.pr.is_some() {
+            keys.push(EquationKey::PressureRatio);
+        }
+        if self.cone.is_some() {
+            keys.push(EquationKey::ConeLaw);
+        }
+        keys
     }
     fn eval_residual(
         &self,
@@ -82,34 +127,39 @@ impl Component for SteamTurbine {
         conns: &[Connection],
         backend: &dyn FluidBackend,
     ) -> Option<f64> {
+        let i = self.base.inl.first()?;
+        let o = self.base.outl.first()?;
+        let ci = &conns[i.0];
+        let co = &conns[o.0];
         match key {
-            EquationKey::EtaSWet => {
-                let i = &conns[self.base.inl[0].0];
-                let o = &conns[self.base.outl[0].0];
-                let eta_s = calc_eta_s(i, o, backend)?;
-                if let Some(ym) = self.average_wetness(conns, backend) {
-                    let eta_wet = self.eta_s_dry * (1.0 - self.alpha * ym);
-                    Some(eta_s - eta_wet)
-                } else {
-                    // Superheated (or quality unknown): use the dry efficiency.
-                    Some(eta_s - self.eta_s_dry)
+            EquationKey::MassFlowEquality => Some(ci.base().m - co.base().m),
+            EquationKey::FluidEquality => {
+                let n = ci.base().fluid.mass_fractions.len().max(1);
+                let mut sum = 0.0;
+                for k in 0..n {
+                    let xi = ci.base().fluid.mass_fractions.get(k).copied().unwrap_or(0.0);
+                    let xo = co.base().fluid.mass_fractions.get(k).copied().unwrap_or(0.0);
+                    sum += (xi - xo).abs();
                 }
-            }
-            EquationKey::MassFlowEquality => {
-                let i = self.base.inl.first()?;
-                let o = self.base.outl.first()?;
-                Some(conns[o.0].base().m - conns[i.0].base().m)
+                Some(sum)
             }
             EquationKey::EnergyBalance => {
-                let i = self.base.inl.first()?;
-                let o = self.base.outl.first()?;
-                Some(conns[i.0].base().m * (conns[o.0].base().h - conns[i.0].base().h))
+                Some(self.comp_var_value(CompVar::Power) - ci.base().m * (co.base().h - ci.base().h))
+            }
+            EquationKey::EtaSWet => {
+                let h_out_s = isentropic_outlet(ci, co, backend)?;
+                let ym = self.average_wetness(conns, backend).unwrap_or(0.0);
+                let eta_wet = (self.eta_s_dry * (1.0 - self.alpha * ym)).clamp(0.05, 1.0);
+                Some((co.base().h - ci.base().h) - (h_out_s - ci.base().h) * eta_wet)
             }
             EquationKey::PressureRatio => {
-                let i = self.base.inl.first()?;
-                let o = self.base.outl.first()?;
-                let pr = self.base.params.get("pr").and_then(|p| p.val_si).unwrap_or(1.0);
-                Some(conns[o.0].base().p - pr * conns[i.0].base().p)
+                let pr = self.pr?;
+                Some(co.base().p - pr * ci.base().p)
+            }
+            EquationKey::ConeLaw => {
+                let cone = self.cone?;
+                let c_cur = stodola_cone_const(ci, co, backend)?;
+                Some(c_cur - cone)
             }
             _ => None,
         }
@@ -133,6 +183,7 @@ impl Component for SteamTurbine {
                 if let Some(i) = i { v.push((i, Quantity::MassFlow)); }
                 if let Some(o) = o { v.push((o, Quantity::MassFlow)); }
             }
+            EquationKey::FluidEquality => {}
             EquationKey::EnergyBalance => {
                 if let Some(i) = i {
                     v.push((i, Quantity::MassFlow));
@@ -144,44 +195,143 @@ impl Component for SteamTurbine {
                 if let Some(i) = i { v.push((i, Quantity::Pressure)); }
                 if let Some(o) = o { v.push((o, Quantity::Pressure)); }
             }
+            EquationKey::ConeLaw => {
+                if let Some(i) = i {
+                    v.push((i, Quantity::MassFlow));
+                    v.push((i, Quantity::Pressure));
+                    v.push((i, Quantity::Enthalpy));
+                }
+                if let Some(o) = o { v.push((o, Quantity::Pressure)); }
+            }
             _ => {}
         }
         v
     }
     fn comp_vars(&self) -> Vec<CompVar> {
-        vec![CompVar::Heat]
+        vec![CompVar::Power]
+    }
+    fn comp_var_value(&self, var: CompVar) -> f64 {
+        match var {
+            CompVar::Power => self.base.power.unwrap_or(self.power),
+            CompVar::Heat => self.base.heat.unwrap_or(f64::NAN),
+        }
+    }
+    fn set_comp_var(&mut self, var: CompVar, value: f64) {
+        match var {
+            CompVar::Power => {
+                self.power = value;
+                self.base.power = Some(value);
+            }
+            CompVar::Heat => {
+                self.base.heat = Some(value);
+            }
+        }
     }
 }
 
-/// A turbo compressor with 2-D characteristic maps for the isentropic
-/// efficiency and the pressure ratio.
+/// Compute Stodola's cone-law flow constant `m * sqrt(T_in) / (p_in * sqrt(1 - (p_out/p_in)^2))`.
+pub fn stodola_cone_const(
+    i: &Connection,
+    o: &Connection,
+    backend: &dyn FluidBackend,
+) -> Option<f64> {
+    let p_in = i.base().p;
+    let p_out = o.base().p;
+    let m = i.base().m;
+    if !p_in.is_finite() || !p_out.is_finite() || !m.is_finite() || p_in <= 0.0 {
+        return None;
+    }
+    let t_in = i.temperature(backend)?;
+    if !t_in.is_finite() || t_in <= 0.0 {
+        return None;
+    }
+    let pr = (p_out / p_in).clamp(0.0, 0.999999);
+    let denom = p_in * (1.0 - pr * pr).max(1e-12).sqrt();
+    Some(m * t_in.sqrt() / denom)
+}
+
+/// A turbo compressor with 2-D characteristic maps (`CharMap`) for the isentropic
+/// efficiency and the pressure ratio as functions of `(igva, m / m_design)`.
 ///
-/// Ports: one fluid inlet, one fluid outlet, one power inlet.
+/// Ports: one fluid inlet, one fluid outlet, optional power inlet.
 #[derive(Debug, Clone)]
 pub struct TurboCompressor {
     pub base: ComponentBase,
-    /// Inlet guide vane angle (control variable).
+    /// Inlet guide vane angle (control variable, e.g. degrees or normalized).
     pub igva: f64,
-    /// Isentropic efficiency from the characteristic map (result).
+    /// Design isentropic efficiency scaling factor.
     pub eta_s: f64,
-    /// Pressure ratio from the characteristic map (result).
+    /// Design pressure ratio scaling factor.
     pub pr: f64,
+    /// Optional fixed pressure ratio constraint.
+    pub pr_fixed: Option<f64>,
+    /// Design mass flow rate for map normalization, kg/s.
+    pub m_design: f64,
+    /// Power input, W.
+    pub power: f64,
+    /// Optional 2-D characteristic map `f(igva, m/m_design) -> eta_s / eta_s_design`.
+    pub char_map_eta_s: Option<CharMap>,
+    /// Optional 2-D characteristic map `f(igva, m/m_design) -> pr / pr_design`.
+    pub char_map_pr: Option<CharMap>,
 }
 
 impl TurboCompressor {
     /// Create a turbo compressor.
     pub fn new(id: CompId, label: &str) -> Self {
         let mut base = ComponentBase::new(id, label);
-        base.params.set("igva", SimpleDataContainer::with_value(f64::NAN, f64::NAN, None));
-        for name in ["eta_s", "pr"] {
+        for name in ["igva", "eta_s", "pr", "P"] {
             base.params.set(name, SimpleDataContainer::with_value(f64::NAN, f64::NAN, None));
         }
-        TurboCompressor { base, igva: f64::NAN, eta_s: f64::NAN, pr: f64::NAN }
+        TurboCompressor {
+            base,
+            igva: f64::NAN,
+            eta_s: f64::NAN,
+            pr: f64::NAN,
+            pr_fixed: None,
+            m_design: 1.0,
+            power: f64::NAN,
+            char_map_eta_s: None,
+            char_map_pr: None,
+        }
     }
     /// Set the inlet guide vane angle.
     pub fn set_igva(&mut self, igva: f64) {
         self.igva = igva;
         self.base.params.set("igva", SimpleDataContainer::with_value(igva, igva, None));
+    }
+    /// Set the design/fixed isentropic efficiency.
+    pub fn set_eta_s(&mut self, eta_s: f64) {
+        self.eta_s = eta_s;
+        self.base.params.set("eta_s", SimpleDataContainer::with_value(eta_s, eta_s, None));
+    }
+    /// Set a fixed pressure ratio.
+    pub fn set_pr(&mut self, pr: f64) {
+        self.pr = pr;
+        self.pr_fixed = Some(pr);
+        self.base.params.set("pr", SimpleDataContainer::with_value(pr, pr, None));
+    }
+    /// Set the design mass flow rate used to normalize `CharMap` lookups.
+    pub fn set_m_design(&mut self, m_design: f64) {
+        self.m_design = m_design;
+    }
+    /// Attach a 2-D isentropic efficiency characteristic map (`eta_s = eta_s_design * map(igva, m/m_design)`).
+    pub fn set_char_map_eta_s(&mut self, map: CharMap, eta_s_design: f64, m_design: f64) {
+        self.char_map_eta_s = Some(map);
+        self.eta_s = eta_s_design;
+        self.m_design = m_design;
+    }
+    /// Attach a 2-D pressure-ratio characteristic map (`pr = pr_design * map(igva, m/m_design)`).
+    pub fn set_char_map_pr(&mut self, map: CharMap, pr_design: f64, m_design: f64) {
+        self.char_map_pr = Some(map);
+        self.pr = pr_design;
+        self.pr_fixed = None;
+        self.m_design = m_design;
+    }
+    /// Set the power input (W).
+    pub fn set_power(&mut self, power: f64) {
+        self.power = power;
+        self.base.power = Some(power);
+        self.base.params.set("P", SimpleDataContainer::with_value(power, power, None));
     }
 }
 
@@ -204,12 +354,21 @@ impl Component for TurboCompressor {
     fn equation_keys(&self) -> Vec<EquationKey> {
         let mut keys = vec![
             EquationKey::MassFlowEquality,
+            EquationKey::FluidEquality,
             EquationKey::EnergyBalance,
-            EquationKey::PressureRatio,
         ];
+        if self.pr_fixed.is_some() {
+            keys.push(EquationKey::PressureRatio);
+        }
         if !self.igva.is_nan() {
-            keys.push(EquationKey::CharMapEtaS);
-            keys.push(EquationKey::CharMapPr);
+            if self.char_map_eta_s.is_some() || self.eta_s.is_finite() {
+                keys.push(EquationKey::CharMapEtaS);
+            }
+            if self.char_map_pr.is_some() || self.pr_fixed.is_none() {
+                keys.push(EquationKey::CharMapPr);
+            }
+        } else if self.eta_s.is_finite() {
+            keys.push(EquationKey::IsentropicEfficiency);
         }
         keys
     }
@@ -219,51 +378,66 @@ impl Component for TurboCompressor {
         conns: &[Connection],
         backend: &dyn FluidBackend,
     ) -> Option<f64> {
+        let i = self.base.inl.first()?;
+        let o = self.base.outl.first()?;
+        let ci = &conns[i.0];
+        let co = &conns[o.0];
         match key {
-            EquationKey::CharMapEtaS => {
-                let i = &conns[self.base.inl[0].0];
-                let o = &conns[self.base.outl[0].0];
-                let eta_s = calc_eta_s(i, o, backend)?;
-                // The efficiency map is evaluated at (igva, mass flow) — here
-                // we expose the residual of the computed efficiency vs. the
-                // (set) map value.
-                let map_eta = self
-                    .base
-                    .params
-                    .get("char_map_eta_s")
-                    .and_then(|d| d.val_si)
-                    .filter(|v| v.is_finite())
-                    .unwrap_or_else(|| if self.eta_s.is_finite() { self.eta_s } else { eta_s });
-                Some(eta_s - map_eta)
-            }
-            EquationKey::CharMapPr => {
-                let i = &conns[self.base.inl[0].0];
-                let o = &conns[self.base.outl[0].0];
-                let pr = o.base().p / i.base().p;
-                let map_pr = self
-                    .base
-                    .params
-                    .get("char_map_pr")
-                    .and_then(|d| d.val_si)
-                    .filter(|v| v.is_finite())
-                    .unwrap_or_else(|| if self.pr.is_finite() { self.pr } else { 1.0 });
-                Some(pr - map_pr)
-            }
-            EquationKey::MassFlowEquality => {
-                let i = self.base.inl.first()?;
-                let o = self.base.outl.first()?;
-                Some(conns[o.0].base().m - conns[i.0].base().m)
+            EquationKey::MassFlowEquality => Some(ci.base().m - co.base().m),
+            EquationKey::FluidEquality => {
+                let n = ci.base().fluid.mass_fractions.len().max(1);
+                let mut sum = 0.0;
+                for k in 0..n {
+                    let xi = ci.base().fluid.mass_fractions.get(k).copied().unwrap_or(0.0);
+                    let xo = co.base().fluid.mass_fractions.get(k).copied().unwrap_or(0.0);
+                    sum += (xi - xo).abs();
+                }
+                Some(sum)
             }
             EquationKey::EnergyBalance => {
-                let i = self.base.inl.first()?;
-                let o = self.base.outl.first()?;
-                Some(conns[i.0].base().m * (conns[o.0].base().h - conns[i.0].base().h))
+                Some(self.comp_var_value(CompVar::Power) - ci.base().m * (co.base().h - ci.base().h))
+            }
+            EquationKey::IsentropicEfficiency => {
+                let h_out_s = isentropic_outlet(ci, co, backend)?;
+                Some((co.base().h - ci.base().h) * self.eta_s - (h_out_s - ci.base().h))
+            }
+            EquationKey::CharMapEtaS => {
+                let h_out_s = isentropic_outlet(ci, co, backend)?;
+                let m_norm = ci.base().m / self.m_design.max(1e-12);
+                let map_eta = if let Some(ref map) = self.char_map_eta_s {
+                    let f = map.evaluate(self.igva, m_norm).ok()?;
+                    let base_eta = if self.eta_s.is_finite() { self.eta_s } else { 1.0 };
+                    (base_eta * f).clamp(0.05, 1.0)
+                } else {
+                    self.base
+                        .params
+                        .get("char_map_eta_s")
+                        .and_then(|d| d.val_si)
+                        .filter(|v| v.is_finite())
+                        .unwrap_or_else(|| if self.eta_s.is_finite() { self.eta_s } else { 0.8 })
+                };
+                Some((co.base().h - ci.base().h) * map_eta - (h_out_s - ci.base().h))
+            }
+            EquationKey::CharMapPr => {
+                let pr_actual = co.base().p / ci.base().p;
+                let m_norm = ci.base().m / self.m_design.max(1e-12);
+                let map_pr = if let Some(ref map) = self.char_map_pr {
+                    let f = map.evaluate(self.igva, m_norm).ok()?;
+                    let base_pr = if self.pr.is_finite() { self.pr } else { 1.0 };
+                    base_pr * f
+                } else {
+                    self.base
+                        .params
+                        .get("char_map_pr")
+                        .and_then(|d| d.val_si)
+                        .filter(|v| v.is_finite())
+                        .unwrap_or_else(|| if self.pr.is_finite() { self.pr } else { 1.0 })
+                };
+                Some(pr_actual - map_pr)
             }
             EquationKey::PressureRatio => {
-                let i = self.base.inl.first()?;
-                let o = self.base.outl.first()?;
-                let pr = self.base.params.get("pr").and_then(|p| p.val_si).unwrap_or(1.0);
-                Some(conns[o.0].base().p - pr * conns[i.0].base().p)
+                let pr = self.pr_fixed?;
+                Some(co.base().p - pr * ci.base().p)
             }
             _ => None,
         }
@@ -273,7 +447,7 @@ impl Component for TurboCompressor {
         let i = self.base.inl.first().copied();
         let o = self.base.outl.first().copied();
         match key {
-            EquationKey::CharMapEtaS => {
+            EquationKey::CharMapEtaS | EquationKey::IsentropicEfficiency => {
                 if let Some(i) = i {
                     v.push((i, Quantity::MassFlow));
                     v.push((i, Quantity::Pressure));
@@ -285,13 +459,17 @@ impl Component for TurboCompressor {
                 }
             }
             EquationKey::CharMapPr => {
-                if let Some(i) = i { v.push((i, Quantity::Pressure)); }
+                if let Some(i) = i {
+                    v.push((i, Quantity::MassFlow));
+                    v.push((i, Quantity::Pressure));
+                }
                 if let Some(o) = o { v.push((o, Quantity::Pressure)); }
             }
             EquationKey::MassFlowEquality => {
                 if let Some(i) = i { v.push((i, Quantity::MassFlow)); }
                 if let Some(o) = o { v.push((o, Quantity::MassFlow)); }
             }
+            EquationKey::FluidEquality => {}
             EquationKey::EnergyBalance => {
                 if let Some(i) = i {
                     v.push((i, Quantity::MassFlow));
@@ -308,49 +486,51 @@ impl Component for TurboCompressor {
         v
     }
     fn comp_vars(&self) -> Vec<CompVar> {
-        vec![CompVar::Power, CompVar::Heat]
+        vec![CompVar::Power]
     }
-}
-
-/// Compute the isentropic efficiency `(h_out,s - h_in) / (h_out - h_in)`.
-fn calc_eta_s(i: &Connection, o: &Connection, backend: &dyn FluidBackend) -> Option<f64> {
-    let h_out_s = isentropic_outlet(i, o, backend)?;
-    let dh_actual = o.base().h - i.base().h;
-    if dh_actual.abs() < 1e-9 {
-        return None;
-    }
-    Some((h_out_s - i.base().h) / dh_actual)
-}
-
-/// Approximate isentropic outlet enthalpy (Newton/bisection on entropy).
-fn isentropic_outlet(i: &Connection, o: &Connection, backend: &dyn FluidBackend) -> Option<f64> {
-    let fluid = i.base().fluid.fluids.first().map(|s| s.as_str()).unwrap_or("");
-    let si = backend.s_ph(fluid, i.base().p, i.base().h).ok()?;
-    let t0 = if i.base().t_spec.is_nan() { 300.0 } else { i.base().t_spec };
-    let mut lo = t0 - 5.0;
-    let mut hi = t0 + 200.0;
-    for _ in 0..50 {
-        let mid = 0.5 * (lo + hi);
-        let s = backend.s_ph(fluid, o.base().p, mid).ok()?;
-        if s < si {
-            lo = mid;
-        } else {
-            hi = mid;
+    fn comp_var_value(&self, var: CompVar) -> f64 {
+        match var {
+            CompVar::Power => self.base.power.unwrap_or(self.power),
+            CompVar::Heat => self.base.heat.unwrap_or(f64::NAN),
         }
     }
-    Some(0.5 * (lo + hi))
+    fn set_comp_var(&mut self, var: CompVar, value: f64) {
+        match var {
+            CompVar::Power => {
+                self.power = value;
+                self.base.power = Some(value);
+            }
+            CompVar::Heat => {
+                self.base.heat = Some(value);
+            }
+        }
+    }
 }
 
-/// Quality (dryness fraction) of a two-phase connection; 1.0 for superheated
-/// vapour, 0.0 for compressed liquid, `None` if it cannot be determined.
-fn quality(c: &Connection, backend: &dyn FluidBackend) -> Option<f64> {
-    let fluid = c.base().fluid.fluids.first().map(|s| s.as_str()).unwrap_or("");
-    let phase = backend.phase_ph(fluid, c.base().p, c.base().h).ok()?;
-    match phase {
+/// Isentropic outlet enthalpy via `FluidBackend::isentropic`.
+fn isentropic_outlet(i: &Connection, o: &Connection, backend: &dyn FluidBackend) -> Option<f64> {
+    let fluid = i.base().fluid.fluids.first().map(|s| s.as_str())?;
+    backend
+        .isentropic(fluid, i.base().p, i.base().h, o.base().p, MixingRule::IDEAL_COND)
+        .ok()
+}
+
+/// Vapour quality `x in [0, 1]` of a connection from saturation enthalpies
+/// (`h_pq(p, 0)` and `h_pq(p, 1)`), falling back to phase classification if
+/// saturation properties are unavailable (e.g. supercritical or ideal gas).
+fn steam_quality(c: &Connection, backend: &dyn FluidBackend) -> Option<f64> {
+    let fluid = c.base().fluid.fluids.first().map(|s| s.as_str())?;
+    let p = c.base().p;
+    let h = c.base().h;
+    if let (Ok(h_liq), Ok(h_vap)) = (backend.h_pq(fluid, p, 0.0), backend.h_pq(fluid, p, 1.0)) {
+        let dh = h_vap - h_liq;
+        if dh.is_finite() && dh > 1e-6 {
+            return Some(((h - h_liq) / dh).clamp(0.0, 1.0));
+        }
+    }
+    match backend.phase_ph(fluid, p, h).ok()? {
         crate::fluid::Phase::Liquid => Some(0.0),
         crate::fluid::Phase::Gas => Some(1.0),
-        // The exact wetness fraction needs saturation properties; if the
-        // backend cannot provide them, fall back to the dry efficiency path.
         _ => None,
     }
 }
@@ -358,6 +538,7 @@ fn quality(c: &Connection, backend: &dyn FluidBackend) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::characteristics::load_default_char_map;
     use crate::connections::{Connection, ConnectionBase};
     use crate::fluid::MockFluidBackend;
 
@@ -375,20 +556,20 @@ mod tests {
     }
 
     #[test]
-    fn steam_turbine_eta_s_wet_evaluates() {
+    fn steam_turbine_eta_s_wet_and_cone_evaluate() {
         let mut st = SteamTurbine::new(CompId(0), "st");
         st.base.inl.push(ConnId(0));
         st.base.outl.push(ConnId(1));
         let b = MockFluidBackend::new();
         let conns = vec![
-            conn(0, 1.0, 1e5, 300e3, "H2O"),
-            conn(1, 1.0, 1e4, 250e3, "H2O"),
+            conn(0, 1.0, 1e6, 3200e3, "water"),
+            conn(1, 1.0, 1e5, 2700e3, "water"),
         ];
         let r = st.eval_residual(&EquationKey::EtaSWet, &conns, &b);
-        // May be None if the backend cannot resolve phase/quality; else finite.
-        if let Some(r) = r {
-            assert!(r.is_finite());
-        }
+        assert!(r.is_some_and(f64::is_finite));
+        let c_val = st.calc_cone_const(&conns, &b).unwrap();
+        st.set_cone(c_val);
+        assert!(st.eval_residual(&EquationKey::ConeLaw, &conns, &b).unwrap().abs() < 1e-12);
     }
 
     #[test]
@@ -396,15 +577,18 @@ mod tests {
         let mut tc = TurboCompressor::new(CompId(0), "tc");
         tc.base.inl.push(ConnId(0));
         tc.base.outl.push(ConnId(1));
-        tc.set_igva(5.0);
+        tc.set_igva(1.0);
+        tc.set_char_map_pr(
+            load_default_char_map("TurboCompressor", "char_map_pr").unwrap(),
+            5.0,
+            1.0,
+        );
         let b = MockFluidBackend::new();
         let conns = vec![
             conn(0, 1.0, 1e5, 300e3, "air"),
             conn(1, 1.0, 5e5, 450e3, "air"),
         ];
-        let r = tc.eval_residual(&EquationKey::CharMapPr, &conns, &b);
-        if let Some(r) = r {
-            assert!(r.is_finite());
-        }
+        let r = tc.eval_residual(&EquationKey::CharMapPr, &conns, &b).unwrap();
+        assert!(r.abs() < 1e-9, "r={r}");
     }
 }

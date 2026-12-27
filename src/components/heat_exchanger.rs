@@ -10,6 +10,7 @@
 //! stored in the base's `inl`/`outl` vectors as `[in1, in2]` / `[out1, out2]`.
 
 use super::base::{Component, ComponentBase, CompId, CompVar, EquationKey};
+use crate::characteristics::CharLine;
 use crate::connections::{ConnId, Connection};
 use crate::data::SimpleDataContainer;
 use crate::fluid::FluidBackend;
@@ -51,6 +52,16 @@ pub struct HeatExchanger {
     pub q: f64,
     /// Heat-transfer coefficient × area, W/K.
     pub ua: f64,
+    /// Optional offdesign `UA_char` curve `UA = ua_design * f(m_in1 / m_design)`.
+    pub ua_char: Option<CharLine>,
+    /// Design `UA` (W/K) used with `ua_char`.
+    pub ua_design: f64,
+    /// Design hot-side mass flow (kg/s) used with `ua_char`.
+    pub m_design: f64,
+    /// Hot-side pressure ratio `p_out1 / p_in1` (optional).
+    pub pr1: Option<f64>,
+    /// Cold-side pressure ratio `p_out2 / p_in2` (optional).
+    pub pr2: Option<f64>,
     /// Upper terminal temperature difference, K.
     pub ttd_u: f64,
     /// Lower terminal temperature difference, K.
@@ -85,6 +96,11 @@ impl HeatExchanger {
             base,
             q: f64::NAN,
             ua: f64::NAN,
+            ua_char: None,
+            ua_design: f64::NAN,
+            m_design: 1.0,
+            pr1: None,
+            pr2: None,
             ttd_u: f64::NAN,
             ttd_l: f64::NAN,
             ttd_min: f64::NAN,
@@ -103,7 +119,37 @@ impl HeatExchanger {
     /// Set `UA` (W/K).
     pub fn set_ua(&mut self, ua: f64) {
         self.ua = ua;
+        self.ua_char = None;
         self.base.params.set("UA", SimpleDataContainer::with_value(ua, ua, None));
+    }
+    /// Set offdesign `UA` characteristic curve `UA = ua_design * line(m_in1 / m_design)`.
+    pub fn set_ua_char(&mut self, line: CharLine, ua_design: f64, m_design: f64) {
+        self.ua = f64::NAN;
+        self.ua_char = Some(line);
+        self.ua_design = ua_design;
+        self.m_design = m_design;
+    }
+    /// Set hot-side pressure ratio `p_out1 / p_in1`.
+    pub fn set_pr1(&mut self, pr1: f64) {
+        self.pr1 = Some(pr1);
+        self.base.params.set("pr1", SimpleDataContainer::with_value(pr1, pr1, None));
+    }
+    /// Set cold-side pressure ratio `p_out2 / p_in2`.
+    pub fn set_pr2(&mut self, pr2: f64) {
+        self.pr2 = Some(pr2);
+        self.base.params.set("pr2", SimpleDataContainer::with_value(pr2, pr2, None));
+    }
+    /// Compute current `UA = -Q / LMTD` (W/K) from attached connections.
+    pub fn calc_ua(&self, conns: &[Connection], backend: &dyn FluidBackend) -> Option<f64> {
+        let i1 = self.base.inl.first()?.0;
+        let i2 = self.base.inl.get(1)?.0;
+        let o1 = self.base.outl.first()?.0;
+        let o2 = self.base.outl.get(1)?.0;
+        let lmtd = Self::lmtd(conns, i1, i2, o1, o2, backend)?;
+        if lmtd.abs() < 1e-12 {
+            return None;
+        }
+        Some(-Self::q_hot(conns, i1, o1) / lmtd)
     }
     /// Set `ttd_u` (K).
     pub fn set_ttd_u(&mut self, t: f64) {
@@ -204,6 +250,12 @@ impl Component for HeatExchanger {
         if !self.ua.is_nan() {
             keys.push(EquationKey::UA);
         }
+        if self.ua_char.is_some() {
+            keys.push(EquationKey::UAChar);
+        }
+        if self.pr1.is_some() || self.pr2.is_some() {
+            keys.push(EquationKey::PressureRatio);
+        }
         if !self.ttd_u.is_nan() {
             keys.push(EquationKey::TtdU);
         }
@@ -252,6 +304,21 @@ impl Component for HeatExchanger {
                 let q = Self::q_hot(conns, i1, o1);
                 let lmtd = Self::lmtd(conns, i1, i2, o1, o2, backend)?;
                 Some(q + self.ua * lmtd)
+            }
+            EquationKey::UAChar => {
+                let line = self.ua_char.as_ref()?;
+                let q = Self::q_hot(conns, i1, o1);
+                let lmtd = Self::lmtd(conns, i1, i2, o1, o2, backend)?;
+                let f = line.evaluate(conns[i1].base().m / self.m_design.max(1e-12)).ok()?;
+                Some(q + self.ua_design * f * lmtd)
+            }
+            EquationKey::PressureRatio => {
+                if let Some(pr1) = self.pr1 {
+                    Some(conns[o1].base().p - pr1 * conns[i1].base().p)
+                } else {
+                    let pr2 = self.pr2?;
+                    Some(conns[o2].base().p - pr2 * conns[i2].base().p)
+                }
             }
             EquationKey::TtdU => {
                 let (td_u, _) = Self::ttds(conns, i1, i2, o1, o2, backend)?;
@@ -304,6 +371,24 @@ impl Component for HeatExchanger {
                 conns[i2.0].base().m - conns[o2.0].base().m,
             ];
         }
+        if *key == EquationKey::PressureRatio {
+            let (Some(i1), Some(i2), Some(o1), Some(o2)) = (
+                self.base.inl.first(),
+                self.base.inl.get(1),
+                self.base.outl.first(),
+                self.base.outl.get(1),
+            ) else {
+                return Vec::new();
+            };
+            let mut out = Vec::new();
+            if let Some(pr1) = self.pr1 {
+                out.push(conns[o1.0].base().p - pr1 * conns[i1.0].base().p);
+            }
+            if let Some(pr2) = self.pr2 {
+                out.push(conns[o2.0].base().p - pr2 * conns[i2.0].base().p);
+            }
+            return out;
+        }
         self.eval_residual(key, conns, backend).into_iter().collect()
     }
 
@@ -346,7 +431,11 @@ impl Component for HeatExchanger {
                 all(o2, Quantity::Enthalpy, &mut v);
                 v
             }
-            EquationKey::UA | EquationKey::EffHot | EquationKey::EffCold | EquationKey::EffMax => {
+            EquationKey::UA
+            | EquationKey::UAChar
+            | EquationKey::EffHot
+            | EquationKey::EffCold
+            | EquationKey::EffMax => {
                 let mut v = Vec::new();
                 all(i1, Quantity::MassFlow, &mut v);
                 all(i1, Quantity::Pressure, &mut v);
@@ -385,6 +474,18 @@ impl Component for HeatExchanger {
                 all(i2, Quantity::Enthalpy, &mut v);
                 all(o2, Quantity::Pressure, &mut v);
                 all(o2, Quantity::Enthalpy, &mut v);
+                v
+            }
+            EquationKey::PressureRatio => {
+                let mut v = Vec::new();
+                if self.pr1.is_some() {
+                    all(i1, Quantity::Pressure, &mut v);
+                    all(o1, Quantity::Pressure, &mut v);
+                }
+                if self.pr2.is_some() {
+                    all(i2, Quantity::Pressure, &mut v);
+                    all(o2, Quantity::Pressure, &mut v);
+                }
                 v
             }
             _ => Vec::new(),

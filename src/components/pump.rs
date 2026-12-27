@@ -13,6 +13,7 @@
 //!   where `h_out_s = isentropic(p_in, h_in, p_out)`.
 
 use super::base::{Component, ComponentBase, CompId, CompVar, EquationKey};
+use crate::characteristics::CharLine;
 use crate::connections::Connection;
 use crate::data::SimpleDataContainer;
 use crate::fluid::FluidBackend;
@@ -24,6 +25,14 @@ pub struct Pump {
     pub base: ComponentBase,
     /// Isentropic efficiency (dimensionless).
     pub eta_s: f64,
+    /// Optional pressure ratio `p_out / p_in`.
+    pub pr: Option<f64>,
+    /// Optional isentropic efficiency characteristic curve `eta_s = eta_s_design * f(m / m_design)`.
+    pub eta_s_char: Option<CharLine>,
+    /// Design isentropic efficiency used with `eta_s_char`.
+    pub eta_s_design: f64,
+    /// Design mass flow rate used with `eta_s_char`, kg/s.
+    pub m_design: f64,
     /// Power input, W (solver variable or set).
     pub power: f64,
 }
@@ -43,6 +52,10 @@ impl Pump {
         Pump {
             base,
             eta_s: f64::NAN,
+            pr: None,
+            eta_s_char: None,
+            eta_s_design: f64::NAN,
+            m_design: 1.0,
             power: f64::NAN,
         }
     }
@@ -50,10 +63,28 @@ impl Pump {
     /// Set the isentropic efficiency.
     pub fn set_eta_s(&mut self, eta_s: f64) {
         self.eta_s = eta_s;
+        self.eta_s_char = None;
         self.base.params.set(
             "eta_s",
             SimpleDataContainer::with_value(eta_s, eta_s, None),
         );
+    }
+
+    /// Set the pressure ratio.
+    pub fn set_pr(&mut self, pr: f64) {
+        self.pr = Some(pr);
+        self.base.params.set(
+            "pr",
+            SimpleDataContainer::with_value(pr, pr, None),
+        );
+    }
+
+    /// Activate an offdesign `eta_s_char` characteristic curve.
+    pub fn set_eta_s_char(&mut self, line: CharLine, eta_s_design: f64, m_design: f64) {
+        self.eta_s = f64::NAN;
+        self.eta_s_char = Some(line);
+        self.eta_s_design = eta_s_design;
+        self.m_design = m_design;
     }
 
     /// Set the power.
@@ -85,12 +116,20 @@ impl Component for Pump {
     }
 
     fn equation_keys(&self) -> Vec<EquationKey> {
-        vec![
+        let mut keys = vec![
             EquationKey::MassFlowEquality,
             EquationKey::FluidEquality,
             EquationKey::EnergyBalance,
-            EquationKey::IsentropicEfficiency,
-        ]
+        ];
+        if self.eta_s_char.is_some() {
+            keys.push(EquationKey::EtaSChar);
+        } else {
+            keys.push(EquationKey::IsentropicEfficiency);
+        }
+        if self.pr.is_some() {
+            keys.push(EquationKey::PressureRatio);
+        }
+        keys
     }
 
     fn comp_vars(&self) -> Vec<CompVar> {
@@ -139,6 +178,20 @@ impl Component for Pump {
                     .ok()?;
                 Some((h_out - h_in) * self.eta_s - (h_out_s - h_in))
             }
+            EquationKey::EtaSChar => {
+                let line = self.eta_s_char.as_ref()?;
+                let fluid = ci.base().fluid.fluids.first()?;
+                let h_out_s = backend
+                    .isentropic(fluid, p_in, h_in, p_out, MixingRule::IDEAL_COND)
+                    .ok()?;
+                let f = line.evaluate(m_in / self.m_design.max(1e-12)).ok()?;
+                let eta_eff = (self.eta_s_design * f).clamp(0.05, 1.0);
+                Some((h_out - h_in) * eta_eff - (h_out_s - h_in))
+            }
+            EquationKey::PressureRatio => {
+                let pr = self.pr?;
+                Some(p_out - pr * p_in)
+            }
             _ => None,
         }
     }
@@ -181,6 +234,29 @@ impl Component for Pump {
                 if let Some(o) = o {
                     v.push((o, crate::units::Quantity::Pressure));
                     v.push((o, crate::units::Quantity::Enthalpy));
+                }
+                v
+            }
+            EquationKey::EtaSChar => {
+                let mut v = Vec::new();
+                if let Some(i) = i {
+                    v.push((i, crate::units::Quantity::MassFlow));
+                    v.push((i, crate::units::Quantity::Pressure));
+                    v.push((i, crate::units::Quantity::Enthalpy));
+                }
+                if let Some(o) = o {
+                    v.push((o, crate::units::Quantity::Pressure));
+                    v.push((o, crate::units::Quantity::Enthalpy));
+                }
+                v
+            }
+            EquationKey::PressureRatio => {
+                let mut v = Vec::new();
+                if let Some(i) = i {
+                    v.push((i, crate::units::Quantity::Pressure));
+                }
+                if let Some(o) = o {
+                    v.push((o, crate::units::Quantity::Pressure));
                 }
                 v
             }
