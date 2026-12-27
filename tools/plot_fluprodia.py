@@ -59,13 +59,13 @@ def build_diagram(fluid: str, diagram_type: str, points: list[dict], out_path: P
     diagram.set_unit_system(T="°C", p="bar", h="kJ/kg", s="kJ/kgK")
     diagram.calc_isolines()
 
-    fig, ax = plt.subplots(figsize=(9, 6))
-    diagram.draw_isolines(fig, ax, diagram_type=diagram_type)
-
-    # Overlay solved cycle points and directional segments
+    # Compute cycle state coordinates first so we can frame the diagram cleanly
     if diagram_type == "logph":
         xs = [p["h_kj"] for p in points]
         ys = [p["p_bar"] for p in points]
+        x_pad = max((max(xs) - min(xs)) * 1.4, 80.0)
+        x_min, x_max = min(xs) - x_pad, max(xs) + x_pad * 0.6
+        y_min, y_max = max(min(ys) * 0.35, 0.2), max(ys) * 3.5
     elif diagram_type == "ts":
         import CoolProp.CoolProp as CP
         xs = [
@@ -80,8 +80,15 @@ def build_diagram(fluid: str, diagram_type: str, points: list[dict], out_path: P
             else CP.PropsSI("T", "P", p["p_bar"] * 1e5, "H", p["h_kj"] * 1e3, fluid) - 273.15
             for p in points
         ]
+        x_pad = max((max(xs) - min(xs)) * 1.8, 0.4)
+        y_pad = max((max(ys) - min(ys)) * 0.6, 40.0)
+        x_min, x_max = min(xs) - x_pad, max(xs) + x_pad * 0.6
+        y_min, y_max = min(ys) - y_pad, max(ys) + y_pad
     else:
         raise ValueError(f"Unsupported diagram type: {diagram_type}")
+
+    fig, ax = plt.subplots(figsize=(9, 6))
+    diagram.draw_isolines(fig, ax, diagram_type, x_min, x_max, y_min, y_max)
 
     if len(xs) >= 2:
         # Close the cycle if there are 4+ points
