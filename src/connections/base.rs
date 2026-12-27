@@ -43,6 +43,18 @@ impl Spec {
     pub fn any(&self) -> bool {
         self.m || self.p || self.h || self.t || self.v || self.x || self.td_dew || self.td_bubble
     }
+
+    /// Whether enthalpy is fixed by a derived thermodynamic specification
+    /// (`T`, `v`, `x`, `td_dew`, or `td_bubble`) rather than a direct `h` spec.
+    pub fn has_derived_h(&self) -> bool {
+        self.t || self.v || self.x || self.td_dew || self.td_bubble
+    }
+
+    /// Whether enthalpy is fixed (either directly via `h` or indirectly via
+    /// `T`, `v`, `x`, `td_dew`, or `td_bubble`).
+    pub fn fixes_enthalpy(&self) -> bool {
+        self.h || self.has_derived_h()
+    }
 }
 
 /// The base state of a connection: primary unknowns and fluid composition.
@@ -165,13 +177,27 @@ impl Connection {
     pub fn set_h(&mut self, h_si: f64) {
         self.base.h = h_si;
         self.base.spec.h = true;
+        self.base.spec.t = false;
+        self.base.spec.v = false;
+        self.base.spec.x = false;
+        self.base.spec.td_dew = false;
+        self.base.spec.td_bubble = false;
     }
 
     /// Set the temperature specification (stored as a flag and value; `h` is
     /// resolved from `(p, T, fluid)` during presolve).
+    ///
+    /// Invalidates any previously anchored `h` value so re-solving a network
+    /// with an updated temperature always recomputes `h(p, T)`.
     pub fn set_t(&mut self, t_si: f64) {
         self.base.t_spec = t_si;
         self.base.spec.t = true;
+        self.base.spec.h = false;
+        self.base.spec.v = false;
+        self.base.spec.x = false;
+        self.base.spec.td_dew = false;
+        self.base.spec.td_bubble = false;
+        self.base.h = f64::NAN;
     }
 
     /// Set the mass flow specification in a given unit (e.g. `"kg/s"`, `"t/h"`, `"kg/h"`).
@@ -206,24 +232,48 @@ impl Connection {
     pub fn set_v(&mut self, v_si: f64) {
         self.base.v_spec = v_si;
         self.base.spec.v = true;
+        self.base.spec.h = false;
+        self.base.spec.t = false;
+        self.base.spec.x = false;
+        self.base.spec.td_dew = false;
+        self.base.spec.td_bubble = false;
+        self.base.h = f64::NAN;
     }
 
     /// Set the vapor-fraction specification.
     pub fn set_x(&mut self, x: f64) {
         self.base.x_spec = x;
         self.base.spec.x = true;
+        self.base.spec.h = false;
+        self.base.spec.t = false;
+        self.base.spec.v = false;
+        self.base.spec.td_dew = false;
+        self.base.spec.td_bubble = false;
+        self.base.h = f64::NAN;
     }
 
     /// Set the dew-point-temperature specification (K).
     pub fn set_td_dew(&mut self, t: f64) {
         self.base.td_dew_spec = t;
         self.base.spec.td_dew = true;
+        self.base.spec.h = false;
+        self.base.spec.t = false;
+        self.base.spec.v = false;
+        self.base.spec.x = false;
+        self.base.spec.td_bubble = false;
+        self.base.h = f64::NAN;
     }
 
     /// Set the bubble-point-temperature specification (K).
     pub fn set_td_bubble(&mut self, t: f64) {
         self.base.td_bubble_spec = t;
         self.base.spec.td_bubble = true;
+        self.base.spec.h = false;
+        self.base.spec.t = false;
+        self.base.spec.v = false;
+        self.base.spec.x = false;
+        self.base.spec.td_dew = false;
+        self.base.h = f64::NAN;
     }
 
     /// Resolve the connection's enthalpy from a specific-volume spec:

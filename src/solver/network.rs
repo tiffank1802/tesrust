@@ -136,6 +136,10 @@ pub struct Network {
     pub units: crate::units::Units,
     /// Solve status (last solve).
     pub status: Status,
+    /// Total Newton iterations executed by the last [`Network::solve`] or
+    /// [`Network::solve_sparse`] call (summed across Dulmage–Mendelsohn blocks
+    /// when block decomposition is used).
+    pub last_iterations: usize,
     /// Reference specifications: `(target connection, Ref)`.
     pub refs: Vec<(ConnId, crate::connections::Ref)>,
     /// Standalone user-defined variables solved alongside connection/component unknowns.
@@ -174,6 +178,7 @@ impl Network {
             backend,
             units: crate::units::Units::default_tespy(),
             status: Status::SetupError,
+            last_iterations: 0,
             refs: Vec::new(),
             user_variables: Vec::new(),
             offdesign_rules: Vec::new(),
@@ -773,6 +778,12 @@ impl Network {
         })
     }
 
+    /// Total Newton iterations performed by the most recent [`Network::solve`]
+    /// or [`Network::solve_sparse`] call.
+    pub fn last_iterations(&self) -> usize {
+        self.last_iterations
+    }
+
     /// Solve the network (`"design"` or `"offdesign"`).
     ///
     /// Pipeline:
@@ -814,7 +825,7 @@ impl Network {
                         if !b.spec.p && p.is_finite() {
                             b.p = p;
                         }
-                        if !(b.spec.h || b.spec.t) && h.is_finite() {
+                        if !b.spec.fixes_enthalpy() && h.is_finite() {
                             b.h = h;
                         }
                     }
@@ -851,7 +862,7 @@ impl Network {
                 Quantity::MassFlow => conn.base().spec.m,
                 Quantity::Pressure => conn.base().spec.p,
                 Quantity::PressureDifference => false,
-                Quantity::Enthalpy => conn.base().spec.h || conn.base().spec.t,
+                Quantity::Enthalpy => conn.base().spec.fixes_enthalpy(),
                 _ => false,
             };
             if !fixed {
@@ -1120,10 +1131,12 @@ impl Network {
         let n_eq = probe_res.len();
         let n_var = free_vars.len();
         if n_eq < n_var {
+            self.last_iterations = 0;
             self.status = Status::UnderDetermined;
             return Ok(self.status);
         }
         if n_eq > n_var {
+            self.last_iterations = 0;
             self.status = Status::OverDetermined;
             return Ok(self.status);
         }
@@ -1146,6 +1159,7 @@ impl Network {
             && self.heat_connections.is_empty()
             && active_eq_indices.len() == n_eq;
 
+        let mut dm_iterations = 0usize;
         let dm_converged = if is_scalar_only {
             let mut reduced_deps: Vec<Vec<usize>> = Vec::with_capacity(n_eq);
             let comp_refs: Vec<&dyn Component> =
@@ -1234,7 +1248,7 @@ impl Network {
                     let b_vars = block.variables.clone();
                     let b_eqs = block.equations.clone();
                     let local_x0: Vec<f64> = b_vars.iter().map(|&vi| x0[vi]).collect();
-                    let (solved_x, ok) = BlockDriver::solve_block(
+                    let (solved_x, block_outcome) = BlockDriver::solve_block_with_outcome(
                         block,
                         local_x0,
                         |lx| {
@@ -1260,7 +1274,8 @@ impl Network {
                         1e-8,
                         100,
                     );
-                    if !ok {
+                    dm_iterations += block_outcome.iterations;
+                    if !block_outcome.converged {
                         all_ok = false;
                         break;
                     }
@@ -1280,7 +1295,7 @@ impl Network {
         let outcome = if dm_converged {
             super::newton::NewtonOutcome {
                 converged: true,
-                iterations: 0,
+                iterations: dm_iterations,
                 residual_norm: 0.0,
                 singular: false,
             }
@@ -1340,6 +1355,7 @@ impl Network {
             }
         }
 
+        self.last_iterations = outcome.iterations;
         self.status = if outcome.converged {
             Status::Success
         } else if outcome.singular {
@@ -1947,8 +1963,40 @@ impl Network {
             }
         }
 
+        // Track structurally determined quantities separately from warm-start
+        // guesses left over by a previous solve, so updated specs (e.g. a swept
+        // pressure or temperature) always re-propagate and re-anchor derived
+        // enthalpies while free variables retain their converged warm-start state.
+        let n_conns = self.connections.len();
+        let mut known_m: Vec<bool> = self
+            .connections
+            .iter()
+            .map(|c| c.base().spec.m && c.base().m.is_finite())
+            .collect();
+        let mut known_p: Vec<bool> = self
+            .connections
+            .iter()
+            .map(|c| c.base().spec.p && c.base().p.is_finite())
+            .collect();
+        let mut known_h: Vec<bool> = self
+            .connections
+            .iter()
+            .map(|c| c.base().spec.h && c.base().h.is_finite())
+            .collect();
+        let mut anchored_p: Vec<Option<f64>> = vec![None; n_conns];
+
+        // Clear any previously anchored enthalpy on connections whose enthalpy
+        // is derived from T / v / x / td_dew / td_bubble so a warm start never
+        // reuses a stale enthalpy after a pressure or temperature change.
+        for conn in self.connections.iter_mut() {
+            let b = conn.base_mut();
+            if !b.spec.h && b.spec.has_derived_h() {
+                b.h = f64::NAN;
+            }
+        }
+
         // Fixed-point propagation across closed loops and chains.
-        let max_passes = (self.connections.len() + 1) * 2;
+        let max_passes = (n_conns + 1) * 2;
         for _ in 0..max_passes {
             let mut changed = false;
 
@@ -1969,7 +2017,15 @@ impl Network {
             for &(inc, out) in &mass_links {
                 let m_in = self.connection(inc).base().m;
                 let m_out = self.connection(out).base().m;
-                if m_in.is_finite() && m_out.is_nan() {
+                if known_m[inc.0] && !known_m[out.0] {
+                    self.connection_mut(out).base_mut().m = m_in;
+                    known_m[out.0] = true;
+                    changed = true;
+                } else if known_m[out.0] && !known_m[inc.0] {
+                    self.connection_mut(inc).base_mut().m = m_out;
+                    known_m[inc.0] = true;
+                    changed = true;
+                } else if m_in.is_finite() && m_out.is_nan() {
                     self.connection_mut(out).base_mut().m = m_in;
                     changed = true;
                 } else if m_out.is_finite() && m_in.is_nan() {
@@ -1982,7 +2038,15 @@ impl Network {
             for &(inc, out) in &p_eq_links {
                 let p_in = self.connection(inc).base().p;
                 let p_out = self.connection(out).base().p;
-                if p_in.is_finite() && p_out.is_nan() {
+                if known_p[inc.0] && !known_p[out.0] {
+                    self.connection_mut(out).base_mut().p = p_in;
+                    known_p[out.0] = true;
+                    changed = true;
+                } else if known_p[out.0] && !known_p[inc.0] {
+                    self.connection_mut(inc).base_mut().p = p_out;
+                    known_p[inc.0] = true;
+                    changed = true;
+                } else if p_in.is_finite() && p_out.is_nan() {
                     self.connection_mut(out).base_mut().p = p_in;
                     changed = true;
                 } else if p_out.is_finite() && p_in.is_nan() {
@@ -1993,7 +2057,15 @@ impl Network {
             for &(inc, out, pr) in &pr_links {
                 let p_in = self.connection(inc).base().p;
                 let p_out = self.connection(out).base().p;
-                if p_in.is_finite() && p_out.is_nan() {
+                if known_p[inc.0] && !known_p[out.0] {
+                    self.connection_mut(out).base_mut().p = p_in * pr;
+                    known_p[out.0] = true;
+                    changed = true;
+                } else if known_p[out.0] && !known_p[inc.0] {
+                    self.connection_mut(inc).base_mut().p = p_out / pr;
+                    known_p[inc.0] = true;
+                    changed = true;
+                } else if p_in.is_finite() && p_out.is_nan() {
                     self.connection_mut(out).base_mut().p = p_in * pr;
                     changed = true;
                 } else if p_out.is_finite() && p_in.is_nan() {
@@ -2003,11 +2075,80 @@ impl Network {
             }
 
             // 3. Anchor enthalpy from property specs once pressure is known.
+            //    Does NOT set `spec.h = true` so derived specs stay distinct
+            //    from explicit `h` specs across warm-started solves.
             let backend = self.backend.as_ref();
-            for conn in self.connections.iter_mut() {
+            for (idx, conn) in self.connections.iter_mut().enumerate() {
+                let (p_cur, resolved): (f64, Option<f64>) = {
+                    let b = conn.base();
+                    if !b.spec.h
+                        && b.spec.has_derived_h()
+                        && known_p[idx]
+                        && b.p.is_finite()
+                        && anchored_p[idx] != Some(b.p)
+                    {
+                        let r = if b.spec.t {
+                            conn.h_from_t_resolved(backend, b.t_spec)
+                        } else if b.spec.v {
+                            conn.h_from_v(backend)
+                        } else if b.spec.x {
+                            conn.h_from_x(backend)
+                        } else if b.spec.td_dew {
+                            conn.h_from_td_dew(backend)
+                        } else if b.spec.td_bubble {
+                            conn.h_from_td_bubble(backend)
+                        } else {
+                            None
+                        };
+                        (b.p, r)
+                    } else {
+                        (b.p, None)
+                    }
+                };
+                if let Some(h) = resolved {
+                    conn.base_mut().h = h;
+                    known_h[idx] = true;
+                    anchored_p[idx] = Some(p_cur);
+                    changed = true;
+                }
+            }
+
+            // 4. Enthalpy propagation via equalities (Valve, CycleCloser).
+            for &(inc, out) in &h_eq_links {
+                let h_in = self.connection(inc).base().h;
+                let h_out = self.connection(out).base().h;
+                let out_fixed = self.connection(out).base().spec.fixes_enthalpy();
+                let in_fixed = self.connection(inc).base().spec.fixes_enthalpy();
+                if known_h[inc.0] && !known_h[out.0] && !out_fixed {
+                    self.connection_mut(out).base_mut().h = h_in;
+                    known_h[out.0] = true;
+                    changed = true;
+                } else if known_h[out.0] && !known_h[inc.0] && !in_fixed {
+                    self.connection_mut(inc).base_mut().h = h_out;
+                    known_h[inc.0] = true;
+                    changed = true;
+                } else if h_in.is_finite() && h_out.is_nan() {
+                    self.connection_mut(out).base_mut().h = h_in;
+                    changed = true;
+                } else if h_out.is_finite() && h_in.is_nan() {
+                    self.connection_mut(inc).base_mut().h = h_out;
+                    changed = true;
+                }
+            }
+
+            if !changed {
+                break;
+            }
+        }
+
+        // Fallback enthalpy anchoring if a connection had a seeded finite `p`
+        // without `spec.p` (not reached by structural pressure links).
+        {
+            let backend = self.backend.as_ref();
+            for (idx, conn) in self.connections.iter_mut().enumerate() {
                 let resolved: Option<f64> = {
                     let b = conn.base();
-                    if b.h.is_nan() && b.p.is_finite() {
+                    if !b.spec.h && b.spec.has_derived_h() && b.h.is_nan() && b.p.is_finite() {
                         if b.spec.t {
                             conn.h_from_t_resolved(backend, b.t_spec)
                         } else if b.spec.v {
@@ -2027,26 +2168,8 @@ impl Network {
                 };
                 if let Some(h) = resolved {
                     conn.base_mut().h = h;
-                    conn.base_mut().spec.h = true;
-                    changed = true;
+                    known_h[idx] = true;
                 }
-            }
-
-            // 4. Enthalpy propagation via equalities (Valve, CycleCloser).
-            for &(inc, out) in &h_eq_links {
-                let h_in = self.connection(inc).base().h;
-                let h_out = self.connection(out).base().h;
-                if h_in.is_finite() && h_out.is_nan() {
-                    self.connection_mut(out).base_mut().h = h_in;
-                    changed = true;
-                } else if h_out.is_finite() && h_in.is_nan() {
-                    self.connection_mut(inc).base_mut().h = h_out;
-                    changed = true;
-                }
-            }
-
-            if !changed {
-                break;
             }
         }
 
@@ -2087,7 +2210,7 @@ impl Network {
             let (is_fixed, val) = match r.quantity {
                 Quantity::MassFlow => (src.spec.m, src.m),
                 Quantity::Pressure => (src.spec.p, src.p),
-                Quantity::Enthalpy => (src.spec.h || src.spec.t, src.h),
+                Quantity::Enthalpy => (src.spec.fixes_enthalpy(), src.h),
                 Quantity::Temperature => (src.spec.t, src.t_spec),
                 _ => (false, f64::NAN),
             };
@@ -2100,23 +2223,33 @@ impl Network {
         for (target, qty, v) in ref_writes {
             let c = self.connection_mut(target);
             match qty {
-                Quantity::MassFlow => {
-                    c.base_mut().m = v;
-                    c.base_mut().spec.m = true;
-                }
-                Quantity::Pressure => {
-                    c.base_mut().p = v;
-                    c.base_mut().spec.p = true;
-                }
-                Quantity::Enthalpy => {
-                    c.base_mut().h = v;
-                    c.base_mut().spec.h = true;
-                }
-                Quantity::Temperature => {
-                    c.base_mut().t_spec = v;
-                    c.base_mut().spec.t = true;
-                }
+                Quantity::MassFlow => c.set_m(v),
+                Quantity::Pressure => c.set_p(v),
+                Quantity::Enthalpy => c.set_h(v),
+                Quantity::Temperature => c.set_t(v),
                 _ => {}
+            }
+            if matches!(qty, Quantity::Pressure | Quantity::Temperature) {
+                let backend = self.backend.as_ref();
+                let b = self.connection(target).base();
+                if !b.spec.h && b.spec.has_derived_h() && b.p.is_finite() {
+                    let h = if b.spec.t {
+                        self.connection(target).h_from_t_resolved(backend, b.t_spec)
+                    } else if b.spec.v {
+                        self.connection(target).h_from_v(backend)
+                    } else if b.spec.x {
+                        self.connection(target).h_from_x(backend)
+                    } else if b.spec.td_dew {
+                        self.connection(target).h_from_td_dew(backend)
+                    } else if b.spec.td_bubble {
+                        self.connection(target).h_from_td_bubble(backend)
+                    } else {
+                        None
+                    };
+                    if let Some(h_val) = h {
+                        self.connection_mut(target).base_mut().h = h_val;
+                    }
+                }
             }
         }
         // 6. Resolve humid-air connections (`HAConnection`) from psychrometric specs.

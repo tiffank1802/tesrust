@@ -403,18 +403,15 @@ fn connected_component_blocks(
 pub struct BlockDriver;
 
 impl BlockDriver {
-    /// Run the Newton solver on a single block.
-    ///
-    /// `var_values` maps variable indices (into the block) to their current
-    /// SI values; `residual` evaluates the block's equations given the current
-    /// variable values. Returns the solved values and the convergence flag.
-    pub fn solve_block<F>(
+    /// Run the Newton solver on a single block, returning the solved values and
+    /// full [`super::newton::NewtonOutcome`].
+    pub fn solve_block_with_outcome<F>(
         block: &Block,
         mut var_values: Vec<f64>,
         residual: F,
         tol: f64,
         max_iter: usize,
-    ) -> (Vec<f64>, bool)
+    ) -> (Vec<f64>, super::newton::NewtonOutcome)
     where
         F: FnMut(&[f64]) -> Vec<f64>,
     {
@@ -423,7 +420,26 @@ impl BlockDriver {
         // only assert the block is internally consistent here.
         let _ = block.num_equations();
         let outcome = super::newton::newton_solve(&mut var_values, residual, tol, max_iter);
-        (var_values, outcome.converged)
+        (var_values, outcome)
+    }
+
+    /// Run the Newton solver on a single block.
+    ///
+    /// `var_values` maps variable indices (into the block) to their current
+    /// SI values; `residual` evaluates the block's equations given the current
+    /// variable values. Returns the solved values and the convergence flag.
+    pub fn solve_block<F>(
+        block: &Block,
+        var_values: Vec<f64>,
+        residual: F,
+        tol: f64,
+        max_iter: usize,
+    ) -> (Vec<f64>, bool)
+    where
+        F: FnMut(&[f64]) -> Vec<f64>,
+    {
+        let (vals, outcome) = Self::solve_block_with_outcome(block, var_values, residual, tol, max_iter);
+        (vals, outcome.converged)
     }
 }
 

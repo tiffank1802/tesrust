@@ -22,6 +22,7 @@ pub mod fluid;
 pub mod io;
 pub mod optimization;
 pub mod solver;
+pub mod sweep;
 pub mod units;
 #[cfg(target_arch = "wasm32")]
 pub mod wasm;
