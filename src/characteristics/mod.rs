@@ -12,7 +12,7 @@ mod defaults;
 mod line;
 mod map;
 
-pub use defaults::load_default_char_line;
+pub use defaults::{load_default_char_line, load_default_char_map};
 pub use line::CharLine;
 pub use map::CharMap;
 

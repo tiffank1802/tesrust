@@ -291,13 +291,47 @@ fn design_to_offdesign_and_structural_report() {
 
 #[test]
 fn default_characteristic_curves_load() {
-    use tesrust::characteristics::load_default_char_line;
+    use tesrust::characteristics::{load_default_char_line, load_default_char_map};
     let pump = load_default_char_line("Pump", "eta_s_char").unwrap();
     let comp = load_default_char_line("Compressor", "eta_s_char").unwrap();
     let hx = load_default_char_line("HeatExchanger", "kA_char").unwrap();
     assert!((pump.evaluate(1.0).unwrap() - 1.0).abs() < 1e-12);
     assert!((comp.evaluate(1.0).unwrap() - 1.0).abs() < 1e-12);
     assert!((hx.evaluate(1.0).unwrap() - 1.0).abs() < 1e-12);
+
+    let map_eta = load_default_char_map("TurboCompressor", "char_map_eta_s").unwrap();
+    let map_pr = load_default_char_map("TurboCompressor", "char_map_pr").unwrap();
+    assert!((map_eta.evaluate(1.0, 1.0).unwrap() - 1.0).abs() < 1e-12);
+    assert!((map_pr.evaluate(1.0, 1.0).unwrap() - 1.0).abs() < 1e-12);
+    assert!(load_default_char_map("Unknown", "char_map_pr").is_none());
+}
+
+#[test]
+fn network_stores_and_wires_power_heat_and_ha_connections() {
+    use tesrust::components::{HeatBus, PowerBus};
+    use tesrust::connections::{HAConnection, HeatConnection, PowerConnection};
+
+    let mut nw = Network::new();
+    let pb = nw.add_component(PowerBus::new(CompId(0), "pbus"));
+    let hb = nw.add_component(HeatBus::new(CompId(1), "hbus"));
+
+    let mut pc = PowerConnection::new(ConnId(0), "p1", (pb, "power_out1".into()), (pb, "power_in1".into()));
+    pc.set_e(10_000.0);
+    nw.add_power_connection(pc);
+
+    let mut hc = HeatConnection::new(ConnId(0), "h1", (hb, "heat_out1".into()), (hb, "heat_in1".into()));
+    hc.set_e(5_000.0);
+    nw.add_heat_connection(hc);
+
+    let ha = HAConnection::new(ConnId(0), "ha1", (pb, "out1".into()), (hb, "in1".into()));
+    nw.add_ha_connection(ha);
+
+    nw.check_topology().unwrap();
+    assert_eq!(nw.components[0].base().power_outl.len(), 1);
+    assert_eq!(nw.components[0].base().power_inl.len(), 1);
+    assert_eq!(nw.components[1].base().heat_outl.len(), 1);
+    assert_eq!(nw.components[1].base().heat_inl.len(), 1);
+    assert_eq!(nw.ha_connections.len(), 1);
 }
 
 #[cfg(feature = "coolprop")]

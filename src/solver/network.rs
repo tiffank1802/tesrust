@@ -50,8 +50,14 @@ enum FreeVar {
 
 /// A network of connections and components.
 pub struct Network {
-    /// Ordered connection list.
+    /// Ordered fluid connection list.
     pub connections: Vec<Connection>,
+    /// Ordered power connection list (`PowerConnection`).
+    pub power_connections: Vec<crate::connections::PowerConnection>,
+    /// Ordered heat connection list (`HeatConnection`).
+    pub heat_connections: Vec<crate::connections::HeatConnection>,
+    /// Ordered humid-air connection list (`HAConnection`).
+    pub ha_connections: Vec<crate::connections::HAConnection>,
     /// Ordered component list (trait objects).
     pub components: Vec<Box<dyn Component>>,
     /// Fluid backend used for property lookups.
@@ -76,6 +82,9 @@ impl Network {
     pub fn new() -> Self {
         Network {
             connections: Vec::new(),
+            power_connections: Vec::new(),
+            heat_connections: Vec::new(),
+            ha_connections: Vec::new(),
             components: Vec::new(),
             backend: Box::new(MockFluidBackend::new()),
             status: Status::SetupError,
@@ -94,7 +103,7 @@ impl Network {
         nw
     }
 
-    /// Add a connection, returning its [`ConnId`].
+    /// Add a fluid connection, returning its [`ConnId`].
     pub fn add_connection(&mut self, conn: Connection) -> ConnId {
         let id = ConnId(self.next_conn);
         self.next_conn += 1;
@@ -102,6 +111,27 @@ impl Network {
         conn.base_mut().id = id;
         self.connections.push(conn);
         id
+    }
+
+    /// Add a [`PowerConnection`] to the network, returning its index.
+    pub fn add_power_connection(&mut self, conn: crate::connections::PowerConnection) -> usize {
+        let idx = self.power_connections.len();
+        self.power_connections.push(conn);
+        idx
+    }
+
+    /// Add a [`HeatConnection`] to the network, returning its index.
+    pub fn add_heat_connection(&mut self, conn: crate::connections::HeatConnection) -> usize {
+        let idx = self.heat_connections.len();
+        self.heat_connections.push(conn);
+        idx
+    }
+
+    /// Add a [`HAConnection`] (humid air) to the network, returning its index.
+    pub fn add_ha_connection(&mut self, conn: crate::connections::HAConnection) -> usize {
+        let idx = self.ha_connections.len();
+        self.ha_connections.push(conn);
+        idx
     }
 
     /// Add a component, returning its [`CompId`].
@@ -174,6 +204,27 @@ impl Network {
             .collect();
         for (comp, port, conn, kind) in links {
             self.link_port(comp, &port, conn, kind);
+        }
+        // Wire power and heat connections onto component power/heat port lists.
+        for pc in &self.power_connections {
+            let src_comp = pc.base.source.0;
+            let tgt_comp = pc.base.target.0;
+            if let Some(c) = self.components.get_mut(src_comp.0) {
+                c.base_mut().power_outl.push(pc.base.id);
+            }
+            if let Some(c) = self.components.get_mut(tgt_comp.0) {
+                c.base_mut().power_inl.push(pc.base.id);
+            }
+        }
+        for hc in &self.heat_connections {
+            let src_comp = hc.base.source.0;
+            let tgt_comp = hc.base.target.0;
+            if let Some(c) = self.components.get_mut(src_comp.0) {
+                c.base_mut().heat_outl.push(hc.base.id);
+            }
+            if let Some(c) = self.components.get_mut(tgt_comp.0) {
+                c.base_mut().heat_inl.push(hc.base.id);
+            }
         }
         Ok(())
     }

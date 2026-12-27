@@ -1,7 +1,42 @@
 //! Built-in default characteristic curves mirroring TESPy's
 //! `data/char_lines.json` defaults for common components.
 
-use super::CharLine;
+use super::{CharLine, CharMap};
+
+/// Load a built-in default [`CharMap`] (2-D bilinear interpolation) for a
+/// TESPy component parameter (e.g. `("TurboCompressor", "char_map_eta_s")`,
+/// `("TurboCompressor", "char_map_pr")`).
+///
+/// Returns `None` if no default map is registered for that pair.
+pub fn load_default_char_map(component: &str, parameter: &str) -> Option<CharMap> {
+    let (x, y, z, extrapolate) = match (component, parameter) {
+        ("TurboCompressor", "char_map_eta_s") => (
+            vec![0.8, 0.9, 1.0, 1.1],
+            vec![0.7, 0.85, 1.0, 1.15],
+            vec![
+                vec![0.82, 0.92, 0.95, 0.84],
+                vec![0.85, 0.96, 0.99, 0.88],
+                vec![0.84, 0.95, 1.00, 0.90],
+                vec![0.78, 0.90, 0.96, 0.86],
+            ],
+            true,
+        ),
+        ("TurboCompressor", "char_map_pr") => (
+            vec![0.8, 0.9, 1.0, 1.1],
+            vec![0.7, 0.85, 1.0, 1.15],
+            vec![
+                vec![0.88, 0.84, 0.78, 0.70],
+                vec![0.96, 0.92, 0.86, 0.78],
+                vec![1.05, 1.02, 1.00, 0.90],
+                vec![1.14, 1.10, 1.06, 0.98],
+            ],
+            true,
+        ),
+        _ => return None,
+    };
+    let y_grid = vec![y; x.len()];
+    CharMap::new(&x, &y_grid, &z, extrapolate).ok()
+}
 
 /// Load a built-in default [`CharLine`] for a TESPy component parameter
 /// (e.g. `("Pump", "eta_s_char")`, `("Compressor", "eta_s_char")`,
