@@ -10,11 +10,15 @@ keywords = ["thermodynamics", "tespy", "simulation", "energy", "coolprop"]
 categories = ["science", "simulation"]
 rust-version = "1.75"
 exclude = [
+    ".cargo/",
+    ".github/",
+    "book/",
     "ARCHITECTURE.md",
     "PARITY.md",
     "DIRECTIVES.md",
     "tools/_probe_vc.py",
     "tools/gen_reference.py",
+    "tools/plot_fluprodia.py",
 ]
 
 [lib]

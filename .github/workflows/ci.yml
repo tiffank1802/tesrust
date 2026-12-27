@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    name: Rust (pure-Rust, clippy, wasm32)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: Run default tests (unit, integration, sweep, doctests)
+        run: cargo test
+      - name: Run clippy (-D warnings)
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Check wasm32-unknown-unknown target
+        run: cargo check --target wasm32-unknown-unknown
+      - name: Check release benchmark example
+        run: cargo check --release --example sweep_bench
+
+  coolprop:
+    name: CoolProp v8.1.0 FFI (strict rtol=1e-6 parity & parallel sweeps)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Cache libCoolProp v8.1.0
+        id: cache-coolprop
+        uses: actions/cache@v4
+        with:
+          path: coolprop-lib
+          key: coolprop-v8.1.0-linux-x86_64-v1
+      - name: Build libCoolProp v8.1.0 (on cache miss)
+        if: steps.cache-coolprop.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake ninja-build
+          git clone --depth 1 --branch v8.1.0 --recursive https://github.com/CoolProp/CoolProp.git /tmp/CoolProp
+          cmake -S /tmp/CoolProp -B /tmp/CoolProp/build -G Ninja \
+            -DCOOLPROP_SHARED_LIBRARY=ON \
+            -DCOOLPROP_STATIC_LIBRARY=OFF \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build /tmp/CoolProp/build -j "$(nproc)"
+          mkdir -p coolprop-lib
+          cp -a /tmp/CoolProp/build/libCoolProp.so* coolprop-lib/
+      - name: Run full CoolProp test suite (strict rtol=1e-6 parity + parallel sweeps)
+        env:
+          RUSTFLAGS: "-L ${{ github.workspace }}/coolprop-lib -C link-arg=-Wl,-rpath,${{ github.workspace }}/coolprop-lib"
+          RUSTDOCFLAGS: "-L ${{ github.workspace }}/coolprop-lib -C link-arg=-Wl,-rpath,${{ github.workspace }}/coolprop-lib"
+        run: cargo test --features coolprop
+      - name: Run clippy --features coolprop (-D warnings)
+        run: cargo clippy --features coolprop --all-targets -- -D warnings
