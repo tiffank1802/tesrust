@@ -1,6 +1,7 @@
 # Summary
 
 [Introduction](intro.md)
+- [Simulateur interactif (WASM)](playground.md)
 
 # Guide utilisateur
 - [Démarrage rapide](quickstart.md)

@@ -17,6 +17,9 @@ exclude = [
     "tools/gen_reference.py",
 ]
 
+[lib]
+crate-type = ["rlib", "cdylib"]
+
 [dependencies]
 
 [features]

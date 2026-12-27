@@ -10,7 +10,7 @@ default-theme = "navy"
 preferred-dark-theme = "navy"
 
 [output.html.playground]
-editable = true
-runnable = true
+editable = false
+runnable = false
 line-numbers = true
 copyable = true

@@ -21,6 +21,8 @@ pub mod io;
 pub mod optimization;
 pub mod solver;
 pub mod units;
+#[cfg(target_arch = "wasm32")]
+pub mod wasm;
 
 /// Commonly used types, re-exported for convenience.
 pub mod prelude {
