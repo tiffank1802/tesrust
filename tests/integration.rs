@@ -269,20 +269,30 @@ fn source_pump_sink_fixture_builds_and_solves() {
 // 4. CoolProp value comparison (gated behind the coolprop feature)
 // ---------------------------------------------------------------------------
 
-/// Compare a solved connection value against the fixture reference at 1e-6
-/// relative tolerance.
+/// Compare a solved value against the fixture reference at strict relative
+/// tolerance `rtol = 1e-6` (absolute tolerance `1e-12` only when `|want| == 0`).
 #[cfg(feature = "coolprop")]
 fn assert_close(name: &str, got: f64, want: f64) {
-    let rel = ((got - want).abs() / want.abs().max(1.0)).abs();
-    assert!(
-        rel < 1e-6,
-        "{name}: got {got}, want {want} (rel {rel})"
-    );
+    assert!(got.is_finite(), "{name}: got non-finite {got} (want {want})");
+    if want.abs() < 1e-12 {
+        assert!(
+            (got - want).abs() < 1e-12,
+            "{name}: got {got}, want {want} (abs {})",
+            (got - want).abs()
+        );
+    } else {
+        let rel = (got - want).abs() / want.abs();
+        assert!(
+            rel < 1e-6,
+            "{name}: got {got}, want {want} (rel {rel:.3e})"
+        );
+    }
 }
 
 #[cfg(feature = "coolprop")]
 #[test]
 fn source_pump_sink_matches_coolprop_reference() {
+    use tesrust::components::CompVar;
     use tesrust::fluid::CoolPropBackend;
 
     let fx = load_fixture("source_pump_sink").unwrap();
@@ -302,12 +312,9 @@ fn source_pump_sink_matches_coolprop_reference() {
         ConnId(1), "outg", (pu_id, "out1".into()), (snk, "in1".into()),
     ));
     let inc_json = conns.get("inc").unwrap();
-    inc.base_mut().m = inc_json.get("m").unwrap().as_f64().unwrap();
-    inc.base_mut().p = inc_json.get("p").unwrap().as_f64().unwrap();
     inc.base_mut().fluid = fluid_from_map(inc_json.get("fluid").unwrap().as_obj().unwrap());
     apply_spec(&mut inc, inc_json.get("specifications").unwrap().as_obj().unwrap());
     let outg_json = conns.get("outg").unwrap();
-    outg.base_mut().p = outg_json.get("p").unwrap().as_f64().unwrap();
     outg.base_mut().fluid = fluid_from_map(outg_json.get("fluid").unwrap().as_obj().unwrap());
     apply_spec(&mut outg, outg_json.get("specifications").unwrap().as_obj().unwrap());
     nw.add_connection(inc);
@@ -326,9 +333,241 @@ fn source_pump_sink_matches_coolprop_reference() {
     let status = nw.solve("design").unwrap();
     assert_eq!(status, Status::Success);
 
-    let out = nw.connection(ConnId(1));
-    assert_close("outlet h", out.base().h, outg_json.get("h").unwrap().as_f64().unwrap());
-    assert_close("outlet p", out.base().p, outg_json.get("p").unwrap().as_f64().unwrap());
+    for (cid, label) in [(ConnId(0), "inc"), (ConnId(1), "outg")] {
+        let cj = conns.get(label).unwrap();
+        let b = nw.connection(cid).base();
+        assert_close(&format!("source_pump_sink.{label}.m"), b.m, cj.get("m").unwrap().as_f64().unwrap());
+        assert_close(&format!("source_pump_sink.{label}.p"), b.p, cj.get("p").unwrap().as_f64().unwrap());
+        assert_close(&format!("source_pump_sink.{label}.h"), b.h, cj.get("h").unwrap().as_f64().unwrap());
+        assert_close(&format!("source_pump_sink.{label}.T"), b.t, cj.get("T").unwrap().as_f64().unwrap());
+        assert_close(&format!("source_pump_sink.{label}.s"), b.s, cj.get("s").unwrap().as_f64().unwrap());
+    }
+    let p_ref = params.get("P").unwrap().get("val_SI").unwrap().as_f64().unwrap();
+    assert_close(
+        "source_pump_sink.pump.P",
+        nw.components[2].comp_var_value(CompVar::Power),
+        p_ref,
+    );
+}
+
+#[cfg(feature = "coolprop")]
+fn build_vc_network_from_fixture(fx: &Json) -> Network {
+    use tesrust::fluid::CoolPropBackend;
+
+    let net = fx.get("network").unwrap();
+    let conns = net.get("connections").unwrap().as_obj().unwrap();
+    let comps = net.get("components").unwrap().as_obj().unwrap();
+
+    let mut nw = Network::with_backend(Box::new(CoolPropBackend::new()));
+    let cyc = nw.add_component(CycleCloser::new(CompId(0), "cycle"));
+    let comp = nw.add_component(Compressor::new(CompId(1), "compressor"));
+    let cond = nw.add_component(SimpleHeatExchanger::new(CompId(2), "condenser"));
+    let valve = nw.add_component(Valve::new(CompId(3), "valve"));
+    let evap = nw.add_component(SimpleHeatExchanger::new(CompId(4), "evaporator"));
+
+    let topology = [
+        ("c1", (comp, "out1"), (cond, "in1")),
+        ("c2", (cond, "out1"), (valve, "in1")),
+        ("c3", (valve, "out1"), (evap, "in1")),
+        ("c4", (evap, "out1"), (cyc, "in1")),
+        ("cc", (cyc, "out1"), (comp, "in1")),
+    ];
+    for (idx, (label, (src, sp), (tgt, tp))) in topology.iter().enumerate() {
+        let cj = conns.get(*label).unwrap();
+        let mut c = Connection::new(ConnectionBase::new(
+            ConnId(idx),
+            label,
+            (*src, (*sp).into()),
+            (*tgt, (*tp).into()),
+        ));
+        c.base_mut().fluid = fluid_from_map(cj.get("fluid").unwrap().as_obj().unwrap());
+        apply_spec(&mut c, cj.get("specifications").unwrap().as_obj().unwrap());
+        nw.add_connection(c);
+    }
+
+    let param_si = |comp_name: &str, param_name: &str| -> Option<f64> {
+        let p = comps
+            .get(comp_name)?
+            .get("parameters")?
+            .get(param_name)?;
+        if p.get("is_set").and_then(|v| v.as_bool()) == Some(true) {
+            p.get("val_SI").and_then(|v| v.as_f64())
+        } else {
+            None
+        }
+    };
+
+    if let Some(eta_s) = param_si("compressor", "eta_s") {
+        nw.components[1]
+            .as_any_mut()
+            .downcast_mut::<Compressor>()
+            .unwrap()
+            .set_eta_s(eta_s);
+    }
+    if let Some(pr) = param_si("condenser", "pr") {
+        nw.components[2]
+            .as_any_mut()
+            .downcast_mut::<SimpleHeatExchanger>()
+            .unwrap()
+            .set_pr(pr);
+    }
+    if let Some(q) = param_si("condenser", "Q") {
+        nw.components[2]
+            .as_any_mut()
+            .downcast_mut::<SimpleHeatExchanger>()
+            .unwrap()
+            .set_q(q);
+    }
+    if let Some(pr) = param_si("valve", "pr") {
+        nw.components[3]
+            .as_any_mut()
+            .downcast_mut::<Valve>()
+            .unwrap()
+            .set_pr(pr);
+    }
+    if let Some(pr) = param_si("evaporator", "pr") {
+        nw.components[4]
+            .as_any_mut()
+            .downcast_mut::<SimpleHeatExchanger>()
+            .unwrap()
+            .set_pr(pr);
+    }
+    if let Some(q) = param_si("evaporator", "Q") {
+        nw.components[4]
+            .as_any_mut()
+            .downcast_mut::<SimpleHeatExchanger>()
+            .unwrap()
+            .set_q(q);
+    }
+
+    nw
+}
+
+#[cfg(feature = "coolprop")]
+fn assert_vc_matches_fixture(tag: &str, nw: &Network, fx: &Json) {
+    use tesrust::components::CompVar;
+
+    let net = fx.get("network").unwrap();
+    let conns = net.get("connections").unwrap().as_obj().unwrap();
+    let comps = net.get("components").unwrap().as_obj().unwrap();
+
+    // Every connection: primary (m, p, h) and derived (T, s).
+    for (idx, label) in ["c1", "c2", "c3", "c4", "cc"].iter().enumerate() {
+        let cj = conns.get(*label).unwrap();
+        let b = nw.connection(ConnId(idx)).base();
+        assert_close(&format!("{tag}.{label}.m"), b.m, cj.get("m").unwrap().as_f64().unwrap());
+        assert_close(&format!("{tag}.{label}.p"), b.p, cj.get("p").unwrap().as_f64().unwrap());
+        assert_close(&format!("{tag}.{label}.h"), b.h, cj.get("h").unwrap().as_f64().unwrap());
+        assert_close(&format!("{tag}.{label}.T"), b.t, cj.get("T").unwrap().as_f64().unwrap());
+        assert_close(&format!("{tag}.{label}.s"), b.s, cj.get("s").unwrap().as_f64().unwrap());
+    }
+
+    let ref_param = |comp_name: &str, param_name: &str| -> f64 {
+        comps
+            .get(comp_name)
+            .unwrap()
+            .get("parameters")
+            .unwrap()
+            .get(param_name)
+            .unwrap()
+            .get("val_SI")
+            .unwrap()
+            .as_f64()
+            .unwrap()
+    };
+
+    // Compressor: P, pr, dp.
+    let p_comp = nw.components[1].comp_var_value(CompVar::Power);
+    let pr_comp = nw.connection(ConnId(0)).base().p / nw.connection(ConnId(4)).base().p;
+    let dp_comp = nw.connection(ConnId(4)).base().p - nw.connection(ConnId(0)).base().p;
+    assert_close(&format!("{tag}.compressor.P"), p_comp, ref_param("compressor", "P"));
+    assert_close(&format!("{tag}.compressor.pr"), pr_comp, ref_param("compressor", "pr"));
+    assert_close(&format!("{tag}.compressor.dp"), dp_comp, ref_param("compressor", "dp"));
+
+    // Condenser: Q, pr, dp.
+    let q_cond = nw.components[2].comp_var_value(CompVar::Heat);
+    let pr_cond = nw.connection(ConnId(1)).base().p / nw.connection(ConnId(0)).base().p;
+    let dp_cond = nw.connection(ConnId(0)).base().p - nw.connection(ConnId(1)).base().p;
+    assert_close(&format!("{tag}.condenser.Q"), q_cond, ref_param("condenser", "Q"));
+    assert_close(&format!("{tag}.condenser.pr"), pr_cond, ref_param("condenser", "pr"));
+    assert_close(&format!("{tag}.condenser.dp"), dp_cond, ref_param("condenser", "dp"));
+
+    // Valve: pr, dp, zeta.
+    let pr_val = nw.connection(ConnId(2)).base().p / nw.connection(ConnId(1)).base().p;
+    let dp_val = nw.connection(ConnId(1)).base().p - nw.connection(ConnId(2)).base().p;
+    assert_close(&format!("{tag}.valve.pr"), pr_val, ref_param("valve", "pr"));
+    assert_close(&format!("{tag}.valve.dp"), dp_val, ref_param("valve", "dp"));
+    let zeta_val = nw.components[3]
+        .as_any()
+        .downcast_ref::<Valve>()
+        .unwrap()
+        .calc_zeta(&nw.connections, nw.backend.as_ref())
+        .unwrap();
+    assert_close(&format!("{tag}.valve.zeta"), zeta_val, ref_param("valve", "zeta"));
+
+    // Evaporator: Q, pr, dp.
+    let q_evap = nw.components[4].comp_var_value(CompVar::Heat);
+    let pr_evap = nw.connection(ConnId(3)).base().p / nw.connection(ConnId(2)).base().p;
+    let dp_evap = nw.connection(ConnId(2)).base().p - nw.connection(ConnId(3)).base().p;
+    assert_close(&format!("{tag}.evaporator.Q"), q_evap, ref_param("evaporator", "Q"));
+    assert_close(&format!("{tag}.evaporator.pr"), pr_evap, ref_param("evaporator", "pr"));
+    assert_close(&format!("{tag}.evaporator.dp"), dp_evap, ref_param("evaporator", "dp"));
+
+    // CycleCloser: mass & fluid deviations.
+    let mass_dev = (nw.connection(ConnId(4)).base().m - nw.connection(ConnId(3)).base().m).abs();
+    assert_close(&format!("{tag}.cycle.mass_deviation"), mass_dev, ref_param("cycle", "mass_deviation"));
+}
+
+#[cfg(feature = "coolprop")]
+#[test]
+fn vc_design_matches_coolprop_reference() {
+    let fx = load_fixture("vc_design").unwrap();
+    let mut nw = build_vc_network_from_fixture(&fx);
+    assert_eq!(nw.solve("design").unwrap(), Status::Success);
+    assert_vc_matches_fixture("vc_design", &nw, &fx);
+}
+
+#[cfg(feature = "coolprop")]
+#[test]
+fn vc_offdesign_matches_coolprop_reference() {
+    // Solve design first, then apply offdesign specs and run solve("offdesign").
+    let fx_design = load_fixture("vc_design").unwrap();
+    let fx_off = load_fixture("vc_offdesign").unwrap();
+
+    let mut nw = build_vc_network_from_fixture(&fx_design);
+    assert_eq!(nw.solve("design").unwrap(), Status::Success);
+    assert_vc_matches_fixture("vc_design_before_off", &nw, &fx_design);
+
+    // Apply offdesign specifications from vc_offdesign.json.
+    let off_net = fx_off.get("network").unwrap();
+    let off_conns = off_net.get("connections").unwrap().as_obj().unwrap();
+    let off_comps = off_net.get("components").unwrap().as_obj().unwrap();
+    for (idx, label) in ["c1", "c2", "c3", "c4", "cc"].iter().enumerate() {
+        let specs = off_conns
+            .get(*label)
+            .unwrap()
+            .get("specifications")
+            .unwrap()
+            .as_obj()
+            .unwrap();
+        apply_spec(nw.connection_mut(ConnId(idx)), specs);
+    }
+    if let Some(q_evap) = off_comps
+        .get("evaporator")
+        .and_then(|c| c.get("parameters"))
+        .and_then(|p| p.get("Q"))
+        .and_then(|q| q.get("val_SI"))
+        .and_then(|v| v.as_f64())
+    {
+        nw.components[4]
+            .as_any_mut()
+            .downcast_mut::<SimpleHeatExchanger>()
+            .unwrap()
+            .set_q(q_evap);
+    }
+
+    assert_eq!(nw.solve("offdesign").unwrap(), Status::Success);
+    assert_vc_matches_fixture("vc_offdesign", &nw, &fx_off);
 }
 
 // ---------------------------------------------------------------------------
