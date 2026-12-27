@@ -38,7 +38,7 @@
 use std::collections::HashMap;
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_int, c_long};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use super::backend::{FluidBackend, Phase, PropertyBundle};
 use super::properties::MixingRule;
@@ -99,9 +99,6 @@ extern "C" {
     );
 
     /// Update an AbstractState from an input pair (single value).
-    /// Declared for completeness; the combined `update_and_common_out` is
-    /// used instead.
-    #[allow(dead_code)]
     fn AbstractState_update(
         handle: c_long,
         input_pair: c_long,
@@ -111,6 +108,23 @@ extern "C" {
         message_buffer: *mut c_char,
         buffer_length: c_long,
     );
+
+    /// Read a keyed output property from an already-updated AbstractState.
+    fn AbstractState_keyed_output(
+        handle: c_long,
+        param: c_long,
+        errcode: *mut c_long,
+        message_buffer: *mut c_char,
+        buffer_length: c_long,
+    ) -> f64;
+
+    /// Read the integer CoolProp phase enum from an already-updated AbstractState.
+    fn AbstractState_phase(
+        handle: c_long,
+        errcode: *mut c_long,
+        message_buffer: *mut c_char,
+        buffer_length: c_long,
+    ) -> c_int;
 
     /// Update an AbstractState and return the common outputs
     /// (T, p, rhomolar, hmolar, smolar) in one call.
@@ -130,8 +144,11 @@ extern "C" {
         buffer_length: c_long,
     );
 
-    /// Resolve an input-pair name (e.g. `"PH"`) to its integer index.
+    /// Resolve an input-pair name (e.g. `"HmassP_INPUTS"`) to its integer index.
     fn get_input_pair_index(pair: *const c_char) -> c_long;
+
+    /// Resolve an output parameter name (e.g. `"Hmass"`) to its integer index.
+    fn get_param_index(param: *const c_char) -> c_long;
 
     /// Read a fluid parameter string (e.g. `"formula"`).
     fn get_fluid_param_string(
@@ -140,6 +157,73 @@ extern "C" {
         output: *mut c_char,
         n: c_int,
     ) -> c_long;
+}
+
+/// Cached CoolProp integer indices for input pairs and output parameters,
+/// resolved once per process to avoid repeated C-string lookups on hot paths.
+struct CoolPropKeys {
+    pt_inputs: c_long,
+    hmass_p_inputs: c_long,
+    pq_inputs: c_long,
+    p_smass_inputs: c_long,
+    t: c_long,
+    hmass: c_long,
+    smass: c_long,
+    dmass: c_long,
+    cpmass: c_long,
+    viscosity: c_long,
+    molar_mass: c_long,
+    t_min: c_long,
+    t_max: c_long,
+    p_min: c_long,
+    p_max: c_long,
+    p_crit: c_long,
+    t_crit: c_long,
+}
+
+impl CoolPropKeys {
+    fn get() -> &'static Self {
+        static KEYS: OnceLock<CoolPropKeys> = OnceLock::new();
+        KEYS.get_or_init(|| {
+            let pair = |s: &str| {
+                let c = CString::new(s).unwrap();
+                unsafe { get_input_pair_index(c.as_ptr()) }
+            };
+            let param = |s: &str| {
+                let c = CString::new(s).unwrap();
+                unsafe { get_param_index(c.as_ptr()) }
+            };
+            CoolPropKeys {
+                pt_inputs: pair("PT_INPUTS"),
+                hmass_p_inputs: pair("HmassP_INPUTS"),
+                pq_inputs: pair("PQ_INPUTS"),
+                p_smass_inputs: pair("PSmass_INPUTS"),
+                t: param("T"),
+                hmass: param("Hmass"),
+                smass: param("Smass"),
+                dmass: param("Dmass"),
+                cpmass: param("Cpmass"),
+                viscosity: param("viscosity"),
+                molar_mass: param("M"),
+                t_min: param("Tmin"),
+                t_max: param("Tmax"),
+                p_min: param("pmin"),
+                p_max: param("pmax"),
+                p_crit: param("pcrit"),
+                t_crit: param("Tcrit"),
+            }
+        })
+    }
+}
+
+/// Map CoolProp's `enum phases` integer (`DataStructures.h`) to [`Phase`].
+fn map_coolprop_phase(code: c_int) -> Phase {
+    match code {
+        0 | 3 => Phase::Liquid,      // iphase_liquid | iphase_supercritical_liquid
+        1 | 2 | 5 => Phase::Gas,     // iphase_supercritical | iphase_supercritical_gas | iphase_gas
+        6 => Phase::TwoPhase,        // iphase_twophase
+        _ => Phase::Unknown,         // critical_point, unknown, not_imposed, or error
+    }
 }
 
 /// The CoolProp-backed fluid backend.
@@ -258,14 +342,95 @@ impl CoolPropBackend {
         Ok(idx)
     }
 
-    /// Molar mass (kg/mol) of a single fluid, via `PropsSI('M', ...)`.
-    fn molar_mass_kgmol(        &self, fluid: &str) -> Result<f64> {
-        if let Some(&m) = self.molar_masses.lock().unwrap().get(fluid) {
+    /// Whether `fluid` can use the persistent low-level `AbstractState` fast
+    /// path directly (fluids carrying inline concentration brackets such as
+    /// `"INCOMP::MEG[0.4]"` or phase qualifiers `"|gas"` use `PropsSI` which
+    /// parses inline fractions/phases).
+    fn can_use_abstract_state(fluid: &str) -> bool {
+        !fluid.contains('[') && !fluid.contains('|') && !fluid.contains('&')
+    }
+
+    /// Low-level helper: call `AbstractState_update` on an already-locked handle.
+    fn state_update(handle: c_long, input_pair: c_long, v1: f64, v2: f64, ctx: &str) -> Result<()> {
+        let mut errcode: c_long = 0;
+        let mut msg = [0 as c_char; 512];
+        unsafe {
+            AbstractState_update(handle, input_pair, v1, v2, &mut errcode, msg.as_mut_ptr(), 512);
+        }
+        if errcode != 0 {
+            return Err(TESPyError::Network(format!(
+                "CoolProp AbstractState_update failed for {ctx} (errcode {errcode})"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Low-level helper: read a keyed scalar output from an already-locked handle.
+    fn state_output(handle: c_long, param: c_long, ctx: &str) -> Result<f64> {
+        let mut errcode: c_long = 0;
+        let mut msg = [0 as c_char; 512];
+        let val = unsafe {
+            AbstractState_keyed_output(handle, param, &mut errcode, msg.as_mut_ptr(), 512)
+        };
+        if errcode != 0 || !val.is_finite() {
+            return Err(TESPyError::Network(format!(
+                "CoolProp AbstractState_keyed_output failed for {ctx} (errcode {errcode}, val {val})"
+            )));
+        }
+        Ok(val)
+    }
+
+    /// Low-level helper: read the phase of an already-updated, locked handle.
+    fn state_phase(handle: c_long) -> Phase {
+        let mut errcode: c_long = 0;
+        let mut msg = [0 as c_char; 512];
+        let code = unsafe { AbstractState_phase(handle, &mut errcode, msg.as_mut_ptr(), 512) };
+        if errcode != 0 {
+            Phase::Unknown
+        } else {
+            map_coolprop_phase(code)
+        }
+    }
+
+    /// Update a single-fluid persistent `AbstractState` and read one scalar output.
+    fn single_fluid_eval(
+        &self,
+        fluid: &str,
+        input_pair: c_long,
+        v1: f64,
+        v2: f64,
+        output_param: c_long,
+        ctx: &str,
+    ) -> Result<f64> {
+        let handle_arc = self.handle(fluid)?;
+        let guard = handle_arc.lock().unwrap_or_else(|e| e.into_inner());
+        let h = *guard;
+        Self::state_update(h, input_pair, v1, v2, ctx)?;
+        Self::state_output(h, output_param, ctx)
+    }
+
+    /// Molar mass (kg/mol) of a single fluid (cached; uses persistent handle when possible).
+    fn molar_mass_kgmol(&self, fluid: &str) -> Result<f64> {
+        if let Some(&m) = self
+            .molar_masses
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(fluid)
+        {
             return Ok(m);
         }
-        // Use a reference state in the fluid's valid range to read molar mass.
-        let m = self.props_si("M", "T", 298.15, "P", 101325.0, fluid)?;
-        self.molar_masses.lock().unwrap().insert(fluid.to_string(), m);
+        let m = if Self::can_use_abstract_state(fluid) {
+            let handle_arc = self.handle(fluid)?;
+            let guard = handle_arc.lock().unwrap_or_else(|e| e.into_inner());
+            Self::state_output(*guard, CoolPropKeys::get().molar_mass, fluid)
+                .or_else(|_| self.props_si("M", "T", 298.15, "P", 101325.0, fluid))?
+        } else {
+            self.props_si("M", "T", 298.15, "P", 101325.0, fluid)?
+        };
+        self.molar_masses
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(fluid.to_string(), m);
         Ok(m)
     }
 
@@ -434,8 +599,27 @@ impl CoolPropBackend {
     }
 
     /// Read a fluid constant (`"Tmin"`, `"Tmax"`, `"pmin"`, `"pmax"`, `"pcrit"`,
-    /// `"Tcrit"`) via CoolProp's trivial-output `PropsSI`.
+    /// `"Tcrit"`) via the persistent `AbstractState` handle (falling back to
+    /// trivial-output `PropsSI` for bracketed fluid strings).
     fn fluid_param_double(&self, fluid: &str, param: &str) -> Option<f64> {
+        if Self::can_use_abstract_state(fluid) {
+            let keys = CoolPropKeys::get();
+            let key = match param {
+                "Tmin" => Some(keys.t_min),
+                "Tmax" => Some(keys.t_max),
+                "pmin" => Some(keys.p_min),
+                "pmax" => Some(keys.p_max),
+                "pcrit" => Some(keys.p_crit),
+                "Tcrit" => Some(keys.t_crit),
+                _ => None,
+            };
+            if let (Some(k), Ok(handle_arc)) = (key, self.handle(fluid)) {
+                let guard = handle_arc.lock().unwrap_or_else(|e| e.into_inner());
+                if let Ok(v) = Self::state_output(*guard, k, param) {
+                    return Some(v);
+                }
+            }
+        }
         self.props_si(param, "", 0.0, "", 0.0, fluid).ok()
     }
 
@@ -483,7 +667,7 @@ impl CoolPropBackend {
                     }
                 }
             }
-            let hi = self.props_si("H", "P", p_eval, "T", t, f)?;
+            let hi = self.h_pt(f, p_eval, t)?;
             h_mix += xi * hi;
         }
         Ok(h_mix)
@@ -548,6 +732,19 @@ impl FluidBackend for CoolPropBackend {
     }
 
     fn t_ph(&self, fluid: &str, p: f64, h: f64) -> Result<PropertyBundle> {
+        if Self::can_use_abstract_state(fluid) {
+            let keys = CoolPropKeys::get();
+            let handle_arc = self.handle(fluid)?;
+            let guard = handle_arc.lock().unwrap_or_else(|e| e.into_inner());
+            let handle = *guard;
+            Self::state_update(handle, keys.hmass_p_inputs, h, p, fluid)?;
+            let t = Self::state_output(handle, keys.t, fluid)?;
+            let s = Self::state_output(handle, keys.smass, fluid)?;
+            let d = Self::state_output(handle, keys.dmass, fluid)?;
+            let phase = Self::state_phase(handle);
+            let v = if d > 0.0 { 1.0 / d } else { f64::NAN };
+            return Ok(PropertyBundle { t, s, v, phase });
+        }
         let t = self.props_si("T", "P", p, "H", h, fluid)?;
         let s = self.props_si("S", "P", p, "H", h, fluid)?;
         let d = self.props_si("D", "P", p, "H", h, fluid)?;
@@ -560,15 +757,27 @@ impl FluidBackend for CoolPropBackend {
         })
     }
 
-    fn h_pt(        &self, fluid: &str, p: f64, t: f64) -> Result<f64> {
+    fn h_pt(&self, fluid: &str, p: f64, t: f64) -> Result<f64> {
+        if Self::can_use_abstract_state(fluid) {
+            let keys = CoolPropKeys::get();
+            return self.single_fluid_eval(fluid, keys.pt_inputs, p, t, keys.hmass, fluid);
+        }
         self.props_si("H", "P", p, "T", t, fluid)
     }
 
-    fn h_pq(        &self, fluid: &str, p: f64, q: f64) -> Result<f64> {
+    fn h_pq(&self, fluid: &str, p: f64, q: f64) -> Result<f64> {
+        if Self::can_use_abstract_state(fluid) {
+            let keys = CoolPropKeys::get();
+            return self.single_fluid_eval(fluid, keys.pq_inputs, p, q, keys.hmass, fluid);
+        }
         self.props_si("H", "P", p, "Q", q, fluid)
     }
 
     fn cp_pt(&self, fluid: &str, p: f64, t: f64) -> Result<f64> {
+        if Self::can_use_abstract_state(fluid) {
+            let keys = CoolPropKeys::get();
+            return self.single_fluid_eval(fluid, keys.pt_inputs, p, t, keys.cpmass, fluid);
+        }
         self.props_si("cpmass", "P", p, "T", t, fluid)
     }
 
@@ -590,15 +799,30 @@ impl FluidBackend for CoolPropBackend {
         self.fluid_formula_raw(fluid)
     }
 
-    fn s_ph(        &self, fluid: &str, p: f64, h: f64) -> Result<f64> {
+    fn s_ph(&self, fluid: &str, p: f64, h: f64) -> Result<f64> {
+        if Self::can_use_abstract_state(fluid) {
+            let keys = CoolPropKeys::get();
+            return self.single_fluid_eval(fluid, keys.hmass_p_inputs, h, p, keys.smass, fluid);
+        }
         self.props_si("S", "P", p, "H", h, fluid)
     }
 
-    fn viscosity_ph(        &self, fluid: &str, p: f64, h: f64) -> Result<f64> {
+    fn viscosity_ph(&self, fluid: &str, p: f64, h: f64) -> Result<f64> {
+        if Self::can_use_abstract_state(fluid) {
+            let keys = CoolPropKeys::get();
+            return self.single_fluid_eval(fluid, keys.hmass_p_inputs, h, p, keys.viscosity, fluid);
+        }
         self.props_si("viscosity", "P", p, "H", h, fluid)
     }
 
-    fn phase_ph(        &self, fluid: &str, p: f64, h: f64) -> Result<Phase> {
+    fn phase_ph(&self, fluid: &str, p: f64, h: f64) -> Result<Phase> {
+        if Self::can_use_abstract_state(fluid) {
+            let keys = CoolPropKeys::get();
+            let handle_arc = self.handle(fluid)?;
+            let guard = handle_arc.lock().unwrap_or_else(|e| e.into_inner());
+            Self::state_update(*guard, keys.hmass_p_inputs, h, p, fluid)?;
+            return Ok(Self::state_phase(*guard));
+        }
         let s = self.props_si("S", "P", p, "H", h, fluid)?;
         let t = self.props_si("T", "P", p, "H", h, fluid)?;
         // Heuristic phase classification from (T, p) relative to saturation.
@@ -614,10 +838,19 @@ impl FluidBackend for CoolPropBackend {
         }
     }
 
-    fn t_dew(        &self, fluid: &str, p: f64) -> Result<f64> {
+    fn t_dew(&self, fluid: &str, p: f64) -> Result<f64> {
+        if Self::can_use_abstract_state(fluid) {
+            let keys = CoolPropKeys::get();
+            return self.single_fluid_eval(fluid, keys.pq_inputs, p, 1.0, keys.t, fluid);
+        }
         self.props_si("T", "P", p, "Q", 1.0, fluid)
     }
-    fn t_bubble(        &self, fluid: &str, p: f64) -> Result<f64> {
+
+    fn t_bubble(&self, fluid: &str, p: f64) -> Result<f64> {
+        if Self::can_use_abstract_state(fluid) {
+            let keys = CoolPropKeys::get();
+            return self.single_fluid_eval(fluid, keys.pq_inputs, p, 0.0, keys.t, fluid);
+        }
         self.props_si("T", "P", p, "Q", 0.0, fluid)
     }
 
@@ -649,6 +882,17 @@ impl FluidBackend for CoolPropBackend {
         rule: MixingRule,
     ) -> Result<f64> {
         if fluids.len() == 1 {
+            if Self::can_use_abstract_state(fluids[0]) {
+                let keys = CoolPropKeys::get();
+                return self.single_fluid_eval(
+                    fluids[0],
+                    keys.hmass_p_inputs,
+                    h,
+                    p,
+                    keys.t,
+                    fluids[0],
+                );
+            }
             return self.props_si("T", "P", p, "H", h, fluids[0]);
         }
         if !matches!(rule, MixingRule::IDEAL | MixingRule::FORCED_GAS) {
@@ -727,7 +971,12 @@ impl FluidBackend for CoolPropBackend {
             }
             let yi = (ni / n_tot.max(1e-30)).clamp(1e-6, 1.0);
             let p_i = (yi * p).max(100.0);
-            let si = self.props_si("S", "P", p_i, "T", t, f)?;
+            let si = if Self::can_use_abstract_state(f) {
+                let keys = CoolPropKeys::get();
+                self.single_fluid_eval(f, keys.pt_inputs, p_i, t, keys.smass, f)?
+            } else {
+                self.props_si("S", "P", p_i, "T", t, f)?
+            };
             s_mix += xi * si;
         }
         Ok(s_mix)
@@ -742,7 +991,19 @@ impl FluidBackend for CoolPropBackend {
         rule: MixingRule,
     ) -> Result<f64> {
         if fluids.len() == 1 {
-            let d = self.props_si("D", "P", p, "H", h, fluids[0])?;
+            let d = if Self::can_use_abstract_state(fluids[0]) {
+                let keys = CoolPropKeys::get();
+                self.single_fluid_eval(
+                    fluids[0],
+                    keys.hmass_p_inputs,
+                    h,
+                    p,
+                    keys.dmass,
+                    fluids[0],
+                )?
+            } else {
+                self.props_si("D", "P", p, "H", h, fluids[0])?
+            };
             return Ok(1.0 / d);
         }
         if !matches!(rule, MixingRule::IDEAL | MixingRule::FORCED_GAS) {
@@ -831,6 +1092,16 @@ impl FluidBackend for CoolPropBackend {
         p_out: f64,
         _rule: MixingRule,
     ) -> Result<f64> {
+        if Self::can_use_abstract_state(fluid) {
+            let keys = CoolPropKeys::get();
+            let handle_arc = self.handle(fluid)?;
+            let guard = handle_arc.lock().unwrap_or_else(|e| e.into_inner());
+            let handle = *guard;
+            Self::state_update(handle, keys.hmass_p_inputs, h_in, p_in, fluid)?;
+            let s_in = Self::state_output(handle, keys.smass, fluid)?;
+            Self::state_update(handle, keys.p_smass_inputs, p_out, s_in, fluid)?;
+            return Self::state_output(handle, keys.hmass, fluid);
+        }
         let s_in = self.props_si("S", "P", p_in, "H", h_in, fluid)?;
         self.props_si("H", "P", p_out, "S", s_in, fluid)
     }
