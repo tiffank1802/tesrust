@@ -141,6 +141,42 @@ pub fn sweep_parallel_cold<T: Send>(
         .collect()
 }
 
+/// Run a parallel 2D parameter sweep over the Cartesian grid `xs × ys`.
+///
+/// Each outer coordinate `x` runs in parallel on `rayon` with its own
+/// [`Network`], sweeping `ys` sequentially with warm starts and rebuilding via
+/// `build()` after any failed point. The returned matrix preserves exact
+/// `[ix][iy]` input ordering (`result.len() == xs.len()`,
+/// `result[ix].len() == ys.len()`).
+pub fn sweep_2d<T: Send>(
+    xs: &[f64],
+    ys: &[f64],
+    mode: &str,
+    build: impl Fn() -> Network + Sync,
+    apply: impl Fn(&mut Network, f64, f64) + Sync,
+    extract: impl Fn(&Network) -> T + Sync,
+) -> Vec<Vec<Option<T>>> {
+    if xs.is_empty() {
+        return Vec::new();
+    }
+    xs.par_iter()
+        .map(|&x| {
+            let mut nw = build();
+            ys.iter()
+                .map(|&y| {
+                    apply(&mut nw, x, y);
+                    if matches!(nw.solve(mode), Ok(Status::Success)) {
+                        Some(extract(&nw))
+                    } else {
+                        nw = build();
+                        None
+                    }
+                })
+                .collect()
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -345,6 +381,34 @@ mod tests {
         let valid_ts: Vec<f64> = res.iter().filter_map(|o| o.map(|(t, _)| t)).collect();
         for w in valid_ts.windows(2) {
             assert!(w[1] > w[0], "results out of input order: {valid_ts:?}");
+        }
+    }
+
+    #[test]
+    fn sweep_2d_preserves_grid_shape_order_and_rebuilds_on_failure() {
+        let pressures = [30e5, 50e5, 70e5];
+        let temps = [700.0, 1500.0, 800.0, 850.0]; // 1500 K out of IF97 range
+        let grid = sweep_2d(
+            &pressures,
+            &temps,
+            "design",
+            build_if97_rankine,
+            |nw, p, t| {
+                nw.connection_mut(ConnId(0)).set_p(p);
+                nw.connection_mut(ConnId(1)).set_t(t);
+            },
+            |nw| nw.components[2].comp_var_value(CompVar::Power),
+        );
+        assert_eq!(grid.len(), pressures.len());
+        for row in &grid {
+            assert_eq!(row.len(), temps.len());
+            assert!(row[0].is_some());
+            assert!(row[1].is_none());
+            assert!(row[2].is_some());
+            assert!(row[3].is_some());
+            // Higher live steam temperature yields higher magnitude turbine output (P < 0).
+            assert!(row[3].unwrap().abs() > row[2].unwrap().abs());
+            assert!(row[2].unwrap().abs() > row[0].unwrap().abs());
         }
     }
 }

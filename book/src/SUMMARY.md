@@ -20,6 +20,7 @@
 - [Propriétés fluides & Unités (`fluid`, `units`)](modules/fluid_properties.md)
 - [Courbes & Cartes caractéristiques (`characteristics`)](modules/characteristics.md)
 - [Optimisation (`optimization`)](modules/optimization.md)
+- [Balayages paramétriques parallèles (`sweep`)](modules/sweep.md)
 - [Diagrammes P&ID & Courbes SVG (`diagrams`)](modules/diagrams.md)
 
 # Tutoriels pas-à-pas

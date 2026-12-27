@@ -8,7 +8,9 @@ use tesrust::components::{
 use tesrust::connections::{ConnId, Connection, ConnectionBase};
 use tesrust::data::FluidComposition;
 use tesrust::solver::Network;
-use tesrust::sweep::{sweep, sweep_parallel_cold, sweep_sequential_cold, sweep_sequential_warm};
+use tesrust::sweep::{
+    sweep, sweep_2d, sweep_mode, sweep_parallel_cold, sweep_sequential_cold, sweep_sequential_warm,
+};
 
 #[derive(Debug, Clone)]
 struct CycleSnapshot {
@@ -262,6 +264,130 @@ fn if97_rankine_sweep_with_mid_chunk_failures_matches_sequential_cold() {
     assert!(par_warm[11].is_none());
     assert_eq!(par_warm.iter().filter(|o| o.is_some()).count(), 13);
     assert_snapshots_equal("if97 failed-point parity", &par_warm, &seq_cold, 1e-9);
+}
+
+#[test]
+fn if97_rankine_sweep_2d_equals_sequential_cold() {
+    let pressures = [25e5, 45e5, 65e5, 85e5];
+    let temps = [680.0, 740.0, 1500.0, 800.0, 860.0];
+
+    let grid = sweep_2d(
+        &pressures,
+        &temps,
+        "design",
+        build_if97_rankine,
+        |nw, p, t| {
+            nw.connection_mut(ConnId(0)).set_p(p);
+            nw.connection_mut(ConnId(1)).set_t(t);
+        },
+        snapshot,
+    );
+
+    assert_eq!(grid.len(), pressures.len());
+    for (ix, &p) in pressures.iter().enumerate() {
+        let row_ref = sweep_sequential_cold(
+            &temps,
+            "design",
+            build_if97_rankine,
+            |nw, t| {
+                nw.connection_mut(ConnId(0)).set_p(p);
+                nw.connection_mut(ConnId(1)).set_t(t);
+            },
+            snapshot,
+        );
+        assert_snapshots_equal(&format!("if97 sweep_2d row {ix}"), &grid[ix], &row_ref, 1e-9);
+    }
+}
+
+#[test]
+fn if97_offdesign_sweep_mode_equals_sequential_cold() {
+    use tesrust::characteristics::load_default_char_line;
+    use tesrust::components::{Pipe, Sink, Source};
+    use tesrust::solver::{DesignOffdesignRule, Status};
+
+    let build_designed = || {
+        let mut nw = Network::if97();
+        let src = nw.add_component(Source::new(CompId(0), "src"));
+        let pu = nw.add_component(Pump::new(CompId(1), "pump"));
+        let pi = nw.add_component(Pipe::new(CompId(2), "pipe"));
+        let snk = nw.add_component(Sink::new(CompId(3), "snk"));
+
+        let water = FluidComposition::from_map(&[("water".into(), 1.0)]);
+        let mut c0 = Connection::new(ConnectionBase::new(
+            ConnId(0),
+            "c0",
+            (src, "out1".into()),
+            (pu, "in1".into()),
+        ));
+        c0.set_m(2.0);
+        c0.set_p(1e5);
+        c0.set_t(293.15);
+        c0.base_mut().fluid = water.clone();
+
+        let mut c1 = Connection::new(ConnectionBase::new(
+            ConnId(1),
+            "c1",
+            (pu, "out1".into()),
+            (pi, "in1".into()),
+        ));
+        c1.set_p(5e5);
+        c1.base_mut().fluid = water.clone();
+
+        let mut c2 = Connection::new(ConnectionBase::new(
+            ConnId(2),
+            "c2",
+            (pi, "out1".into()),
+            (snk, "in1".into()),
+        ));
+        c2.base_mut().fluid = water;
+
+        for c in [c0, c1, c2] {
+            nw.add_connection(c);
+        }
+        nw.components[1]
+            .as_any_mut()
+            .downcast_mut::<Pump>()
+            .unwrap()
+            .set_eta_s(0.80);
+        let pipe = nw.components[2]
+            .as_any_mut()
+            .downcast_mut::<Pipe>()
+            .unwrap();
+        pipe.set_pr(0.95);
+        pipe.set_q(0.0);
+
+        nw.add_offdesign_rule(DesignOffdesignRule::PumpToEtaSChar(
+            pu,
+            load_default_char_line("Pump", "eta_s_char").unwrap(),
+        ));
+        nw.add_offdesign_rule(DesignOffdesignRule::PipeToZeta(pi));
+        assert_eq!(nw.solve("design").unwrap(), Status::Success);
+        nw
+    };
+
+    let flows: Vec<f64> = (0..12).map(|i| 0.8 + 0.2 * i as f64).collect();
+    let seq_cold = sweep_sequential_cold(
+        &flows,
+        "offdesign",
+        build_designed,
+        |nw, m| nw.connection_mut(ConnId(0)).set_m(m),
+        snapshot,
+    );
+    let par_warm = sweep_mode(
+        &flows,
+        4,
+        "offdesign",
+        build_designed,
+        |nw, m| nw.connection_mut(ConnId(0)).set_m(m),
+        snapshot,
+    );
+
+    assert!(par_warm.iter().all(|o| o.is_some()));
+    assert_snapshots_equal("if97 offdesign sweep", &par_warm, &seq_cold, 1e-9);
+    // Higher mass flow through fixed zeta increases pressure drop (lower outlet pressure).
+    let p_low_m = par_warm.first().unwrap().as_ref().unwrap().conns[2].1;
+    let p_high_m = par_warm.last().unwrap().as_ref().unwrap().conns[2].1;
+    assert!(p_high_m < p_low_m, "expected larger dp at higher flow: {p_high_m} vs {p_low_m}");
 }
 
 #[cfg(feature = "coolprop")]
