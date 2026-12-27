@@ -306,70 +306,26 @@ fn hk_dfs(
     false
 }
 
-/// Tarjan's strongly connected components algorithm.
+/// Tarjan's strongly connected components algorithm via `petgraph`.
 ///
 /// For a directed graph where edge `u -> v` means "`u` depends on `v`",
-/// SCCs are emitted in topological solve order (`v`'s SCC before `u`'s SCC).
+/// `petgraph::algo::tarjan_scc` emits SCCs in reverse topological order
+/// (`v`'s SCC before `u`'s SCC), which is the exact forward solve order.
 fn tarjan_scc(adj: &[Vec<usize>]) -> Vec<Vec<usize>> {
-    struct State<'a> {
-        adj: &'a [Vec<usize>],
-        index: usize,
-        indices: Vec<Option<usize>>,
-        lowlink: Vec<usize>,
-        on_stack: Vec<bool>,
-        stack: Vec<usize>,
-        sccs: Vec<Vec<usize>>,
-    }
+    use petgraph::algo::tarjan_scc as pg_tarjan_scc;
+    use petgraph::graph::DiGraph;
 
-    impl State<'_> {
-        fn strongconnect(&mut self, v: usize) {
-            self.indices[v] = Some(self.index);
-            self.lowlink[v] = self.index;
-            self.index += 1;
-            self.stack.push(v);
-            self.on_stack[v] = true;
-
-            for &w in &self.adj[v] {
-                if self.indices[w].is_none() {
-                    self.strongconnect(w);
-                    self.lowlink[v] = self.lowlink[v].min(self.lowlink[w]);
-                } else if self.on_stack[w] {
-                    if let Some(idx_w) = self.indices[w] {
-                        self.lowlink[v] = self.lowlink[v].min(idx_w);
-                    }
-                }
-            }
-
-            if Some(self.lowlink[v]) == self.indices[v] {
-                let mut scc = Vec::new();
-                while let Some(w) = self.stack.pop() {
-                    self.on_stack[w] = false;
-                    scc.push(w);
-                    if w == v {
-                        break;
-                    }
-                }
-                self.sccs.push(scc);
-            }
+    let mut graph = DiGraph::<usize, ()>::with_capacity(adj.len(), adj.iter().map(Vec::len).sum());
+    let nodes: Vec<_> = (0..adj.len()).map(|i| graph.add_node(i)).collect();
+    for (u, neighbors) in adj.iter().enumerate() {
+        for &v in neighbors {
+            graph.add_edge(nodes[u], nodes[v], ());
         }
     }
-
-    let n = adj.len();
-    let mut state = State {
-        adj,
-        index: 0,
-        indices: vec![None; n],
-        lowlink: vec![0; n],
-        on_stack: vec![false; n],
-        stack: Vec::new(),
-        sccs: Vec::new(),
-    };
-    for v in 0..n {
-        if state.indices[v].is_none() {
-            state.strongconnect(v);
-        }
-    }
-    state.sccs
+    pg_tarjan_scc(&graph)
+        .into_iter()
+        .map(|scc| scc.into_iter().map(|idx| graph[idx]).collect())
+        .collect()
 }
 
 /// Partition an induced bipartite subgraph (`in_eq`, `in_var`) into connected

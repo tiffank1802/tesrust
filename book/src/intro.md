@@ -17,18 +17,19 @@
 |---|---|---|
 | `tespy.networks` | `tesrust::solver`, `tesrust::io` | Conteneur `Network`, pipeline de résolution, sérialisation JSON/CSV |
 | `tespy.connections` | `tesrust::connections` | `Connection`, `PowerConnection`, `HeatConnection`, `HAConnection`, `Ref` |
-| `tespy.components` | `tesrust::components` | 47+ composants TESPy + extension `Ejector` (HEM, Elbel 0D, Keenan/Huang) |
-| `tespy.tools.fluid_properties` | `tesrust::fluid` | Trait `FluidBackend`, `MockFluidBackend`, `CoolPropBackend`, `MixingRule` |
+| `tespy.components` | `tesrust::components` | 49+ composants TESPy (`v0.11.4` + `Absorber`/`Desorber` `v0.12`) + `Ejector` (HEM, Elbel 0D, Keenan/Huang) |
+| `tespy.tools.fluid_properties` | `tesrust::fluid` | Trait `FluidBackend`, `IF97Backend`, `IncompressibleBackend`, `MockFluidBackend`, `CoolPropBackend`, `MixingRule` |
 | `tespy.tools.units` | `tesrust::units` | `Units`, `SI_UNITS`, `Quantity` |
-| `tespy.tools.characteristics` | `tesrust::characteristics` | `CharLine` (1D), `CharMap` (2D) |
-| `tespy.tools.optimization` | `tesrust::optimization` | `OptimizationProblem`, `Bounds`, `Constraint` |
-| *FluProDia / schémas* | `tesrust::diagrams` | Schémas P&ID SVG, Mermaid, DOT, diagrammes `log(p)-h` et `T-s` en SVG |
+| `tespy.tools.characteristics` | `tesrust::characteristics` | `CharLine` (1D), `CharMap` (2D), courbes par défaut |
+| `tespy.tools.optimization` | `tesrust::optimization`, `tesrust::fitting` | `OptimizationProblem`, `Bounds`, `Constraint`, `fit_least_squares` |
+| `exerpy` | `tesrust::exergy` | `ReferenceState`, `analyze_exergy` (exergie physique et destruction par composant) |
+| *FluProDia / schémas* | `tesrust::diagrams` | Schémas P&ID SVG, Mermaid, DOT, diagrammes `log(p)-h` et `T-s` + pont FluProDia |
 
 ---
 
 ## Différences architecturales idiomatiques Rust
 
-Pour rester sûr mémoire, rapide et sans dépendance externe par défaut, `tesrust` applique trois adaptations par rapport à la version Python :
+Pour rester sûr mémoire, rapide et maintenable en s'appuyant sur des crates Rust éprouvées (`nalgebra`, `nalgebra-sparse`, `petgraph`, `serde`, `serde_json`, `csv`, `thiserror`), `tesrust` applique trois adaptations par rapport à la version Python :
 
 - **Composition au lieu de l'héritage** : chaque composant embarque une structure `ComponentBase` (ports, paramètres, identifiant) et implémente le trait `Component`.
 - **Graphe indexé par handles** : `Network` détient les composants et connexions dans des `Vec`, référencés par `CompId(usize)` et `ConnId(usize)`.

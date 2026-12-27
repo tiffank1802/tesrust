@@ -2,14 +2,12 @@
 //!
 //! Mirrors the relevant parts of `tespy.networks.network`:
 //!
-//! - [`Network::export`] → a `{meta, Network, Connection, Component}` object.
-//! - [`Network::save`] / [`Network::from_dict`] / [`Network::from_json`].
-//! - [`Network::save_csv`] → a CSV of the connection results.
-//! - [`Network::schema`] / [`Network::port_schema`] → JSON schemas.
+//! - [`export_network`] → a `{meta, Network, Connection, Component}` object.
+//! - [`save_json`] / [`network_from_dict`] / [`network_from_json`].
+//! - [`save_csv`] → a CSV of the connection results via the `csv` crate.
+//! - [`network_schema`] / [`port_schema`] → JSON schemas.
 //!
-//! The JSON is produced/parsed with a small hand-rolled editor (the crate has
-//! no serde dependency), covering the subset of JSON the network format uses:
-//! objects, arrays, strings, numbers, booleans and null.
+//! JSON serialization and parsing are backed by `serde_json`.
 
 use crate::components::{
     Component, CompId,
@@ -22,9 +20,8 @@ use crate::components::{
 use crate::connections::{Connection, ConnectionBase, ConnId};
 use crate::solver::Network;
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
 
-/// A minimal JSON value.
+/// A JSON value backed by `serde_json` for RFC 8259 parsing and formatting.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Json {
     Null,
@@ -36,87 +33,56 @@ pub enum Json {
 }
 
 impl Json {
-    /// Write a JSON value to a string.
-    pub fn to_string_pretty(&self) -> String {
-        let mut out = String::new();
-        self.write(0, &mut out);
-        out
-    }
-
-    fn write(&self, indent: usize, out: &mut String) {
-        let pad = "  ".repeat(indent);
+    /// Convert into a `serde_json::Value`.
+    pub fn to_serde_value(&self) -> serde_json::Value {
         match self {
-            Json::Null => out.push_str("null"),
-            Json::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-            Json::Num(n) => {
-                if n.is_nan() || n.is_infinite() {
-                    out.push_str("null");
-                } else {
-                    let _ = write!(out, "{n}");
-                }
-            }
-            Json::Str(s) => {
-                out.push('"');
-                for c in s.chars() {
-                    match c {
-                        '"' => out.push_str("\\\""),
-                        '\\' => out.push_str("\\\\"),
-                        '\n' => out.push_str("\\n"),
-                        '\r' => out.push_str("\\r"),
-                        '\t' => out.push_str("\\t"),
-                        c if (c as u32) < 0x20 => {
-                            let _ = write!(out, "\\u{:04x}", c as u32);
-                        }
-                        c => out.push(c),
-                    }
-                }
-                out.push('"');
-            }
+            Json::Null => serde_json::Value::Null,
+            Json::Bool(b) => serde_json::Value::Bool(*b),
+            Json::Num(n) => serde_json::Number::from_f64(*n)
+                .map(serde_json::Value::Number)
+                .unwrap_or(serde_json::Value::Null),
+            Json::Str(s) => serde_json::Value::String(s.clone()),
             Json::Arr(items) => {
-                if items.is_empty() {
-                    out.push_str("[]");
-                    return;
-                }
-                out.push_str("[\n");
-                for (i, item) in items.iter().enumerate() {
-                    let _ = write!(out, "{pad}  ");
-                    item.write(indent + 1, out);
-                    if i + 1 < items.len() {
-                        out.push(',');
-                    }
-                    out.push('\n');
-                }
-                let _ = write!(out, "{pad}]");
+                serde_json::Value::Array(items.iter().map(Json::to_serde_value).collect())
             }
             Json::Obj(map) => {
-                if map.is_empty() {
-                    out.push_str("{}");
-                    return;
+                let mut m = serde_json::Map::new();
+                for (k, v) in map {
+                    m.insert(k.clone(), v.to_serde_value());
                 }
-                out.push_str("{\n");
-                for (i, (k, v)) in map.iter().enumerate() {
-                    let _ = write!(out, "{pad}  \"{}\": ", escape_str(k));
-                    v.write(indent + 1, out);
-                    if i + 1 < map.len() {
-                        out.push(',');
-                    }
-                    out.push('\n');
-                }
-                let _ = write!(out, "{pad}}}");
+                serde_json::Value::Object(m)
             }
         }
     }
 
-    /// Read a JSON value from a string.
-    pub fn parse(input: &str) -> Result<Json, String> {
-        let mut p = Parser { bytes: input.as_bytes(), pos: 0 };
-        p.skip_ws();
-        let v = p.parse_value()?;
-        p.skip_ws();
-        if p.pos != p.bytes.len() {
-            return Err(format!("trailing data at byte {}", p.pos));
+    /// Construct from a `serde_json::Value`.
+    pub fn from_serde_value(val: serde_json::Value) -> Self {
+        match val {
+            serde_json::Value::Null => Json::Null,
+            serde_json::Value::Bool(b) => Json::Bool(b),
+            serde_json::Value::Number(n) => Json::Num(n.as_f64().unwrap_or(f64::NAN)),
+            serde_json::Value::String(s) => Json::Str(s),
+            serde_json::Value::Array(items) => {
+                Json::Arr(items.into_iter().map(Json::from_serde_value).collect())
+            }
+            serde_json::Value::Object(map) => Json::Obj(
+                map.into_iter()
+                    .map(|(k, v)| (k, Json::from_serde_value(v)))
+                    .collect(),
+            ),
         }
-        Ok(v)
+    }
+
+    /// Write a JSON value to a pretty-printed string via `serde_json`.
+    pub fn to_string_pretty(&self) -> String {
+        serde_json::to_string_pretty(&self.to_serde_value()).unwrap_or_else(|_| "null".to_string())
+    }
+
+    /// Parse a JSON value from a string via `serde_json`.
+    pub fn parse(input: &str) -> Result<Json, String> {
+        let v: serde_json::Value =
+            serde_json::from_str(input).map_err(|e| format!("JSON parse error: {e}"))?;
+        Ok(Json::from_serde_value(v))
     }
 
     /// Get a field from an object.
@@ -157,224 +123,6 @@ impl Json {
             Json::Arr(items) => Some(items),
             _ => None,
         }
-    }
-}
-
-fn escape_str(s: &str) -> String {
-    let mut out = String::new();
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c => out.push(c),
-        }
-    }
-    out
-}
-
-struct Parser<'a> {
-    bytes: &'a [u8],
-    pos: usize,
-}
-
-impl<'a> Parser<'a> {
-    fn skip_ws(&mut self) {
-        while self.pos < self.bytes.len() {
-            match self.bytes[self.pos] {
-                b' ' | b'\t' | b'\n' | b'\r' => self.pos += 1,
-                _ => break,
-            }
-        }
-    }
-
-    fn parse_value(&mut self) -> Result<Json, String> {
-        self.skip_ws();
-        if self.pos >= self.bytes.len() {
-            return Err("unexpected end".into());
-        }
-        match self.bytes[self.pos] {
-            b'{' => self.parse_object(),
-            b'[' => self.parse_array(),
-            b'"' => Ok(Json::Str(self.parse_string()?)),
-            b't' | b'f' => self.parse_bool(),
-            b'n' => self.parse_null(),
-            _ => self.parse_number(),
-        }
-    }
-
-    fn parse_object(&mut self) -> Result<Json, String> {
-        self.pos += 1; // '{'
-        self.skip_ws();
-        let mut map = BTreeMap::new();
-        if self.pos < self.bytes.len() && self.bytes[self.pos] == b'}' {
-            self.pos += 1;
-            return Ok(Json::Obj(map));
-        }
-        loop {
-            self.skip_ws();
-            let key = self.parse_string()?;
-            self.skip_ws();
-            if self.pos >= self.bytes.len() || self.bytes[self.pos] != b':' {
-                return Err("expected ':'".into());
-            }
-            self.pos += 1;
-            let val = self.parse_value()?;
-            map.insert(key, val);
-            self.skip_ws();
-            if self.pos >= self.bytes.len() {
-                return Err("unterminated object".into());
-            }
-            match self.bytes[self.pos] {
-                b',' => {
-                    self.pos += 1;
-                }
-                b'}' => {
-                    self.pos += 1;
-                    break;
-                }
-                _ => return Err("expected ',' or '}'".into()),
-            }
-        }
-        Ok(Json::Obj(map))
-    }
-
-    fn parse_array(&mut self) -> Result<Json, String> {
-        self.pos += 1; // '['
-        self.skip_ws();
-        let mut items = Vec::new();
-        if self.pos < self.bytes.len() && self.bytes[self.pos] == b']' {
-            self.pos += 1;
-            return Ok(Json::Arr(items));
-        }
-        loop {
-            let val = self.parse_value()?;
-            items.push(val);
-            self.skip_ws();
-            if self.pos >= self.bytes.len() {
-                return Err("unterminated array".into());
-            }
-            match self.bytes[self.pos] {
-                b',' => {
-                    self.pos += 1;
-                }
-                b']' => {
-                    self.pos += 1;
-                    break;
-                }
-                _ => return Err("expected ',' or ']'".into()),
-            }
-        }
-        Ok(Json::Arr(items))
-    }
-
-    fn parse_string(&mut self) -> Result<String, String> {
-        if self.bytes[self.pos] != b'"' {
-            return Err("expected string".into());
-        }
-        self.pos += 1;
-        let mut s = String::new();
-        while self.pos < self.bytes.len() {
-            let c = self.bytes[self.pos];
-            self.pos += 1;
-            match c {
-                b'"' => return Ok(s),
-                b'\\' => {
-                    if self.pos >= self.bytes.len() {
-                        return Err("unterminated escape".into());
-                    }
-                    let e = self.bytes[self.pos];
-                    self.pos += 1;
-                    match e {
-                        b'n' => s.push('\n'),
-                        b'r' => s.push('\r'),
-                        b't' => s.push('\t'),
-                        b'"' => s.push('"'),
-                        b'\\' => s.push('\\'),
-                        b'u' => {
-                            // Unicode escape: 4 hex digits.
-                            let _ = s;
-                            let hex: String = (0..4).filter_map(|_| {
-                                self.pos += 1;
-                                if self.pos < self.bytes.len() {
-                                    let h = self.bytes[self.pos - 1] as char;
-                                    if h.is_ascii_hexdigit() {
-                                        Some(h)
-                                    } else {
-                                        None
-                                    }
-                                } else {
-                                    None
-                                }
-                            }).collect();
-                            if let Ok(code) = u32::from_str_radix(&hex, 16) {
-                                if let Some(ch) = char::from_u32(code) {
-                                    s.push(ch);
-                                }
-                            }
-                        }
-                        _ => return Err("unknown escape".into()),
-                    }
-                }
-                b => s.push(b as char),
-            }
-        }
-        Err("unterminated string".into())
-    }
-
-    fn parse_bool(&mut self) -> Result<Json, String> {
-        if self.bytes[self.pos] == b't' {
-            if self.pos + 4 > self.bytes.len() || &self.bytes[self.pos..self.pos + 4] != b"true" {
-                return Err("invalid true".into());
-            }
-            self.pos += 4;
-            Ok(Json::Bool(true))
-        } else {
-            if self.pos + 5 > self.bytes.len() || &self.bytes[self.pos..self.pos + 5] != b"false" {
-                return Err("invalid false".into());
-            }
-            self.pos += 5;
-            Ok(Json::Bool(false))
-        }
-    }
-
-    fn parse_null(&mut self) -> Result<Json, String> {
-        if self.pos + 4 > self.bytes.len() || &self.bytes[self.pos..self.pos + 4] != b"null" {
-            return Err("invalid null".into());
-        }
-        self.pos += 4;
-        Ok(Json::Null)
-    }
-
-    fn parse_number(&mut self) -> Result<Json, String> {
-        let start = self.pos;
-        if self.pos < self.bytes.len() && (self.bytes[self.pos] == b'-' || self.bytes[self.pos] == b'+') {
-            self.pos += 1;
-        }
-        let mut seen_dot = false;
-        let mut seen_exp = false;
-        while self.pos < self.bytes.len() {
-            match self.bytes[self.pos] {
-                b'0'..=b'9' => self.pos += 1,
-                b'.' if !seen_dot && !seen_exp => {
-                    seen_dot = true;
-                    self.pos += 1;
-                }
-                b'e' | b'E' if !seen_exp => {
-                    seen_exp = true;
-                    self.pos += 1;
-                    if self.pos < self.bytes.len() && (self.bytes[self.pos] == b'+' || self.bytes[self.pos] == b'-') {
-                        self.pos += 1;
-                    }
-                }
-                _ => break,
-            }
-        }
-        let s = std::str::from_utf8(&self.bytes[start..self.pos]).map_err(|_| "bad number".to_string())?;
-        let n: f64 = s.parse().map_err(|_| format!("bad number {s}"))?;
-        Ok(Json::Num(n))
     }
 }
 
@@ -760,16 +508,23 @@ pub fn network_from_json(json_file_path: &str) -> Result<Network, String> {
     network_from_dict(&data)
 }
 
-/// The CSV of connection results (label + m, p, h, T if available).
+/// The CSV of connection results (label + m, p, h, T if available), written
+/// with the `csv` crate (RFC 4180 compliant).
 pub fn save_csv(network: &Network, backend: &dyn crate::fluid::FluidBackend) -> String {
-    let mut out = String::new();
-    out.push_str("label,m [kg/s],p [Pa],h [J/kg]\n");
+    let mut wtr = csv::Writer::from_writer(Vec::new());
+    let _ = wtr.write_record(["label", "m [kg/s]", "p [Pa]", "h [J/kg]", "T [K]"]);
     for c in &network.connections {
         let b = c.base();
         let t = c.temperature(backend).unwrap_or(f64::NAN);
-        let _ = writeln!(out, "{},{},{},{},{}", b.label, b.m, b.p, b.h, t);
+        let _ = wtr.write_record([
+            b.label.as_str(),
+            &b.m.to_string(),
+            &b.p.to_string(),
+            &b.h.to_string(),
+            &t.to_string(),
+        ]);
     }
-    out
+    String::from_utf8(wtr.into_inner().unwrap_or_default()).unwrap_or_default()
 }
 
 #[cfg(test)]

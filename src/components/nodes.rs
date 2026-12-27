@@ -24,17 +24,14 @@ fn union_fluids(conns: &[Connection], ids: &[ConnId]) -> Vec<String> {
     names
 }
 
-/// Per-fluid composition balance residual: `Σ_in m·x_in − Σ_out m·x_out`
-/// for each fluid, scalarized as the max absolute value.
-fn fluid_balance_residual(conns: &[Connection], inls: &[ConnId], outls: &[ConnId]) -> Option<f64> {
+/// Per-fluid signed composition balance residuals: `Σ_in m·x_in − Σ_out m·x_out`
+/// for each fluid in the union of attached connections.
+fn fluid_balance_residuals(conns: &[Connection], inls: &[ConnId], outls: &[ConnId]) -> Vec<f64> {
     if inls.is_empty() || outls.is_empty() {
-        return None;
+        return Vec::new();
     }
     let fluids = union_fluids(conns, &inls.iter().chain(outls.iter()).copied().collect::<Vec<_>>());
-    if fluids.is_empty() {
-        return None;
-    }
-    let mut max_abs = 0.0_f64;
+    let mut out = Vec::with_capacity(fluids.len());
     for f in &fluids {
         let mut res = 0.0;
         for id in inls {
@@ -47,9 +44,23 @@ fn fluid_balance_residual(conns: &[Connection], inls: &[ConnId], outls: &[ConnId
                 res -= conns[id.0].base().m * x;
             }
         }
-        max_abs = max_abs.max(res.abs());
+        out.push(res);
     }
-    Some(max_abs)
+    out
+}
+
+/// Per-fluid composition balance residual: signed when a single fluid is
+/// present (smooth for Newton), otherwise max absolute residual across fluids.
+fn fluid_balance_residual(conns: &[Connection], inls: &[ConnId], outls: &[ConnId]) -> Option<f64> {
+    let vals = fluid_balance_residuals(conns, inls, outls);
+    if vals.is_empty() {
+        return None;
+    }
+    if vals.len() == 1 {
+        Some(vals[0])
+    } else {
+        Some(vals.into_iter().fold(0.0_f64, |acc, v| acc.max(v.abs())))
+    }
 }
 
 /// Mass fraction of `fluid` in a composition, 0.0 if absent.
@@ -112,6 +123,17 @@ impl Component for Merge {
             }
             _ => None,
         }
+    }
+    fn eval_residuals(
+        &self,
+        key: &EquationKey,
+        conns: &[Connection],
+        backend: &dyn FluidBackend,
+    ) -> Vec<f64> {
+        if *key == EquationKey::FluidBalance {
+            return fluid_balance_residuals(conns, &self.base.inl, &self.base.outl);
+        }
+        self.eval_residual(key, conns, backend).into_iter().collect()
     }
     fn dependents(&self, key: &EquationKey) -> Vec<(ConnId, Quantity)> {
         let inls = self.base.inl.clone();
@@ -208,6 +230,29 @@ impl Component for Splitter {
                 Some(max_abs)
             }
             _ => None,
+        }
+    }
+    fn eval_residuals(
+        &self,
+        key: &EquationKey,
+        conns: &[Connection],
+        backend: &dyn FluidBackend,
+    ) -> Vec<f64> {
+        let Some(i) = self.base.inl.first() else {
+            return Vec::new();
+        };
+        let outls = &self.base.outl;
+        match key {
+            EquationKey::FluidBalance => Vec::new(),
+            EquationKey::EnergyBalance => {
+                let h_in = conns[i.0].base().h;
+                outls.iter().map(|o| h_in - conns[o.0].base().h).collect()
+            }
+            EquationKey::PressureEquality => {
+                let p_in = conns[i.0].base().p;
+                outls.iter().map(|o| conns[o.0].base().p - p_in).collect()
+            }
+            _ => self.eval_residual(key, conns, backend).into_iter().collect(),
         }
     }
     fn dependents(&self, key: &EquationKey) -> Vec<(ConnId, Quantity)> {
@@ -310,6 +355,29 @@ impl Component for Separator {
                 Some(max_abs)
             }
             _ => None,
+        }
+    }
+    fn eval_residuals(
+        &self,
+        key: &EquationKey,
+        conns: &[Connection],
+        backend: &dyn FluidBackend,
+    ) -> Vec<f64> {
+        let Some(i) = self.base.inl.first() else {
+            return Vec::new();
+        };
+        let outls = &self.base.outl;
+        match key {
+            EquationKey::FluidBalance => Vec::new(),
+            EquationKey::EnergyBalance => {
+                let h_in = conns[i.0].base().h;
+                outls.iter().map(|o| h_in - conns[o.0].base().h).collect()
+            }
+            EquationKey::PressureEquality => {
+                let p_in = conns[i.0].base().p;
+                outls.iter().map(|o| conns[o.0].base().p - p_in).collect()
+            }
+            _ => self.eval_residual(key, conns, backend).into_iter().collect(),
         }
     }
     fn dependents(&self, key: &EquationKey) -> Vec<(ConnId, Quantity)> {
@@ -434,6 +502,44 @@ impl Component for DropletSeparator {
             _ => None,
         }
     }
+    fn eval_residuals(
+        &self,
+        key: &EquationKey,
+        conns: &[Connection],
+        backend: &dyn FluidBackend,
+    ) -> Vec<f64> {
+        let inls = &self.base.inl;
+        let outls = &self.base.outl;
+        match key {
+            EquationKey::FluidBalance => fluid_balance_residuals(conns, inls, outls),
+            EquationKey::SaturatedOutlet => {
+                let mut out = Vec::new();
+                if let Some(o1) = outls.first() {
+                    if let Some(r) = Self::saturated_outlet_residual(conns, backend, *o1, 0.0) {
+                        out.push(r);
+                    }
+                }
+                if let Some(o2) = outls.get(1) {
+                    if let Some(r) = Self::saturated_outlet_residual(conns, backend, *o2, 1.0) {
+                        out.push(r);
+                    }
+                }
+                out
+            }
+            EquationKey::PressureEquality => {
+                let Some(first) = inls.first() else {
+                    return Vec::new();
+                };
+                let p0 = conns[first.0].base().p;
+                inls.iter()
+                    .skip(1)
+                    .chain(outls.iter())
+                    .map(|c| conns[c.0].base().p - p0)
+                    .collect()
+            }
+            _ => self.eval_residual(key, conns, backend).into_iter().collect(),
+        }
+    }
     fn dependents(&self, key: &EquationKey) -> Vec<(ConnId, Quantity)> {
         let inls = self.base.inl.clone();
         let outls = self.base.outl.clone();
@@ -496,6 +602,14 @@ impl Component for Drum {
         backend: &dyn FluidBackend,
     ) -> Option<f64> {
         self.base.eval_residual(key, conns, backend)
+    }
+    fn eval_residuals(
+        &self,
+        key: &EquationKey,
+        conns: &[Connection],
+        backend: &dyn FluidBackend,
+    ) -> Vec<f64> {
+        self.base.eval_residuals(key, conns, backend)
     }
     fn dependents(&self, key: &EquationKey) -> Vec<(ConnId, Quantity)> {
         self.base.dependents(key)
@@ -590,6 +704,19 @@ impl Component for EquilibriumSeparator {
             }
             _ => None,
         }
+    }
+    fn eval_residuals(
+        &self,
+        key: &EquationKey,
+        conns: &[Connection],
+        backend: &dyn FluidBackend,
+    ) -> Vec<f64> {
+        let mapped = if *key == EquationKey::OutletState {
+            EquationKey::SaturatedOutlet
+        } else {
+            *key
+        };
+        self.base.eval_residuals(&mapped, conns, backend)
     }
     fn dependents(&self, key: &EquationKey) -> Vec<(ConnId, Quantity)> {
         self.base.dependents(key)

@@ -1,7 +1,9 @@
-//! Pure-Rust sparse matrix, sparse linear solver, and analytic-Jacobian Newton solver.
+//! Sparse matrix (`nalgebra-sparse` CSR/COO interop), sparse linear solver,
+//! and analytic-Jacobian Newton solver.
 //!
-//! Uses row-major [`BTreeMap`] adjacency storage so zero entries are never
-//! stored or multiplied during matrix–vector products or Gaussian elimination.
+//! Uses row-major [`BTreeMap`] adjacency storage for direct sparse Gaussian
+//! elimination and converts seamlessly to/from `nalgebra_sparse::CsrMatrix` for
+//! matrix–vector products and external sparse linear algebra interop.
 
 use std::collections::BTreeMap;
 use std::ops::Bound;
@@ -79,7 +81,8 @@ impl SparseMatrix {
         self.rows_data[row].get(&col).copied().unwrap_or(0.0)
     }
 
-    /// Compute the sparse matrix–vector product `y = A · x`.
+    /// Compute the sparse matrix–vector product `y = A · x` using
+    /// `nalgebra_sparse::CsrMatrix`.
     pub fn matvec(&self, x: &[f64]) -> Vec<f64> {
         assert_eq!(
             x.len(),
@@ -88,15 +91,30 @@ impl SparseMatrix {
             self.cols,
             x.len()
         );
-        let mut y = vec![0.0f64; self.rows];
+        let csr = self.to_nalgebra_csr();
+        let x_vec = nalgebra::DVector::from_row_slice(x);
+        let y_vec = &csr * &x_vec;
+        y_vec.as_slice().to_vec()
+    }
+
+    /// Convert into a `nalgebra_sparse::CsrMatrix<f64>`.
+    pub fn to_nalgebra_csr(&self) -> nalgebra_sparse::CsrMatrix<f64> {
+        let mut coo = nalgebra_sparse::CooMatrix::new(self.rows, self.cols);
         for (r, row) in self.rows_data.iter().enumerate() {
-            let mut sum = 0.0f64;
             for (&c, &val) in row {
-                sum += val * x[c];
+                coo.push(r, c, val);
             }
-            y[r] = sum;
         }
-        y
+        nalgebra_sparse::CsrMatrix::from(&coo)
+    }
+
+    /// Construct from a `nalgebra_sparse::CsrMatrix<f64>`.
+    pub fn from_nalgebra_csr(csr: &nalgebra_sparse::CsrMatrix<f64>) -> Self {
+        let mut out = SparseMatrix::new(csr.nrows(), csr.ncols());
+        for (r, c, &v) in csr.triplet_iter() {
+            out.insert(r, c, v);
+        }
+        out
     }
 
     /// Convert this sparse matrix to a dense row-major matrix.

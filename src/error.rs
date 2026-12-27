@@ -1,38 +1,29 @@
-//! Error types mirroring TESPy's exception hierarchy.
+//! Error types mirroring TESPy's exception hierarchy, powered by `thiserror`.
 //!
 //! TESPy raises `TESPyNetworkError`, `TESPyConnectionError`,
 //! `TESPyComponentError` and `TESPyConvergenceError` (all subclasses of
 //! `TESPyError`). This module provides the Rust equivalents so that callers can
 //! match on the specific failure category.
 
-use std::fmt;
+use thiserror::Error;
 
 /// Top-level error enum for all tesrust failures.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Error)]
 pub enum TESPyError {
     /// Network-level problem: over/under-determined system, bad topology,
     /// missing fluid information, duplicate specifications, …
+    #[error("TESPyNetworkError: {0}")]
     Network(String),
     /// A single connection was configured inconsistently.
+    #[error("TESPyConnectionError: {0}")]
     Connection(String),
     /// A single component was configured inconsistently.
+    #[error("TESPyComponentError: {0}")]
     Component(String),
     /// The solver did not converge.
+    #[error("TESPyConvergenceError: {0}")]
     Convergence(String),
 }
-
-impl fmt::Display for TESPyError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            TESPyError::Network(msg) => write!(f, "TESPyNetworkError: {msg}"),
-            TESPyError::Connection(msg) => write!(f, "TESPyConnectionError: {msg}"),
-            TESPyError::Component(msg) => write!(f, "TESPyComponentError: {msg}"),
-            TESPyError::Convergence(msg) => write!(f, "TESPyConvergenceError: {msg}"),
-        }
-    }
-}
-
-impl std::error::Error for TESPyError {}
 
 impl From<TESPyNetworkError> for TESPyError {
     fn from(e: TESPyNetworkError) -> Self {
@@ -62,52 +53,24 @@ impl From<TESPyConvergenceError> for TESPyError {
 pub type Result<T> = std::result::Result<T, TESPyError>;
 
 /// Network-level failure (over/under-determined system, topology issues, …).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Error)]
+#[error("TESPyNetworkError: {0}")]
 pub struct TESPyNetworkError(pub String);
 
-impl fmt::Display for TESPyNetworkError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "TESPyNetworkError: {}", self.0)
-    }
-}
-
-impl std::error::Error for TESPyNetworkError {}
-
 /// A connection was configured inconsistently.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Error)]
+#[error("TESPyConnectionError: {0}")]
 pub struct TESPyConnectionError(pub String);
 
-impl fmt::Display for TESPyConnectionError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "TESPyConnectionError: {}", self.0)
-    }
-}
-
-impl std::error::Error for TESPyConnectionError {}
-
 /// A component was configured inconsistently.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Error)]
+#[error("TESPyComponentError: {0}")]
 pub struct TESPyComponentError(pub String);
 
-impl fmt::Display for TESPyComponentError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "TESPyComponentError: {}", self.0)
-    }
-}
-
-impl std::error::Error for TESPyComponentError {}
-
 /// The solver did not converge to a solution.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Error)]
+#[error("TESPyConvergenceError: {0}")]
 pub struct TESPyConvergenceError(pub String);
-
-impl fmt::Display for TESPyConvergenceError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "TESPyConvergenceError: {}", self.0)
-    }
-}
-
-impl std::error::Error for TESPyConvergenceError {}
 
 #[cfg(test)]
 mod tests {

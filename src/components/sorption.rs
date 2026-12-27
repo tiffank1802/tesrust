@@ -34,14 +34,20 @@ pub struct Absorber {
 }
 
 impl Absorber {
-    /// Create a new [`Absorber`] with default parameters.
+    /// Create a new [`Absorber`] with default parameters (`q` unsolved/`NaN`).
     pub fn new(id: CompId, label: &str) -> Self {
         Absorber {
             base: ComponentBase::new(id, label),
-            q: 0.0,
+            q: f64::NAN,
             xi_weak: None,
             p_abs: None,
         }
+    }
+
+    /// Set the absorbed/rejected heat transfer rate `q` (W).
+    pub fn set_q(&mut self, q: f64) {
+        self.q = q;
+        self.base.heat = Some(q);
     }
 }
 
@@ -96,7 +102,8 @@ impl Component for Absorber {
                 Some(out1.m * x_out1 - in2.m * x_in2)
             }
             EquationKey::EnergyBalance => {
-                Some(self.q - (out1.m * out1.h - in1.m * in1.h - in2.m * in2.h))
+                let q = self.base.heat.unwrap_or(self.q);
+                Some(q - (out1.m * out1.h - in1.m * in1.h - in2.m * in2.h))
             }
             EquationKey::PressureEquality => Some(out1.p - in2.p),
             _ => None,
@@ -171,12 +178,18 @@ pub struct Desorber {
 }
 
 impl Desorber {
-    /// Create a new [`Desorber`] with default parameters.
+    /// Create a new [`Desorber`] with default parameters (`q` unsolved/`NaN`).
     pub fn new(id: CompId, label: &str) -> Self {
         Desorber {
             base: ComponentBase::new(id, label),
-            q: 0.0,
+            q: f64::NAN,
         }
+    }
+
+    /// Set the heat input `q` (W).
+    pub fn set_q(&mut self, q: f64) {
+        self.q = q;
+        self.base.heat = Some(q);
     }
 }
 
@@ -231,7 +244,8 @@ impl Component for Desorber {
                 Some(out2.m * x_out2 - in1.m * x_in1)
             }
             EquationKey::EnergyBalance => {
-                Some(self.q - (out1.m * out1.h + out2.m * out2.h - in1.m * in1.h))
+                let q = self.base.heat.unwrap_or(self.q);
+                Some(q - (out1.m * out1.h + out2.m * out2.h - in1.m * in1.h))
             }
             EquationKey::PressureEquality => Some(out1.p - out2.p),
             _ => None,

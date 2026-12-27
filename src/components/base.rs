@@ -126,6 +126,20 @@ pub trait Component {
         backend: &dyn crate::fluid::FluidBackend,
     ) -> Option<f64>;
 
+    /// Evaluate vector-valued residuals for `key` (used by [`crate::solver::Network::solve`]
+    /// for multi-port / multi-fluid equations such as two-sided heat exchangers,
+    /// drums, combustion stoichiometry, and reactors).
+    ///
+    /// Defaults to wrapping [`Component::eval_residual`] in a 1-element `Vec`.
+    fn eval_residuals(
+        &self,
+        key: &EquationKey,
+        conns: &[crate::connections::Connection],
+        backend: &dyn crate::fluid::FluidBackend,
+    ) -> Vec<f64> {
+        self.eval_residual(key, conns, backend).into_iter().collect()
+    }
+
     /// The connection-state dependents of the equation identified by `key`,
     /// as a flat list of `(ConnId, Quantity)` pairs. Used to build the
     /// Jacobian sparsity pattern.

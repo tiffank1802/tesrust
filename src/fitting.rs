@@ -1,6 +1,6 @@
 //! Derivative-free box-constrained least-squares parameter fitting.
 //!
-//! Provides a lightweight, zero-dependency Nelder–Mead simplex optimizer
+//! Provides a lightweight, pure-Rust Nelder–Mead simplex optimizer
 //! tailored to fitting thermodynamic network parameters against measured data.
 
 /// A single scalar measurement with target value and relative weight.

@@ -217,14 +217,15 @@ pub fn newton_solve(
     }
 }
 
-/// Levenberg–Marquardt damped least-squares step: solve
+/// Levenberg–Marquardt damped least-squares step using `nalgebra`: solve
 /// `(J^T J + lambda * diag(J^T J)) · dx = J^T · rhs`.
 ///
-/// For any zero diagonal entry in `J^T J` (an identically zero column of `J`),
-/// the damping term falls back to `lambda * 1.0` so the system remains
-/// nonsingular. Returns `None` if the dimensions mismatch or the damped system
-/// is still singular.
+/// Uses `nalgebra::DMatrix` Cholesky decomposition (with LU fallback) for
+/// numerical robustness. For any zero diagonal entry in `J^T J`, the damping
+/// term falls back to `lambda * 1.0`.
 pub fn solve_damped(j: &[Vec<f64>], rhs: &[f64], lambda: f64) -> Option<Vec<f64>> {
+    use nalgebra::{DMatrix, DVector};
+
     let m = j.len();
     if m == 0 || rhs.len() != m {
         return None;
@@ -234,22 +235,25 @@ pub fn solve_damped(j: &[Vec<f64>], rhs: &[f64], lambda: f64) -> Option<Vec<f64>
         return None;
     }
 
-    let mut jtj = vec![vec![0.0f64; n]; n];
-    let mut jtr = vec![0.0f64; n];
-    for r in 0..m {
-        for i in 0..n {
-            let j_ri = j[r][i];
-            jtr[i] += j_ri * rhs[r];
-            for k in 0..n {
-                jtj[i][k] += j_ri * j[r][k];
-            }
-        }
+    let j_mat = DMatrix::from_fn(m, n, |r, c| j[r][c]);
+    let rhs_vec = DVector::from_row_slice(rhs);
+    let mut jtj = j_mat.transpose() * &j_mat;
+    let jtr = j_mat.transpose() * rhs_vec;
+
+    for i in 0..n {
+        let diag = if jtj[(i, i)] > 0.0 { jtj[(i, i)] } else { 1.0 };
+        jtj[(i, i)] += lambda * diag;
     }
-    for (i, row) in jtj.iter_mut().enumerate() {
-        let diag = if row[i] > 0.0 { row[i] } else { 1.0 };
-        row[i] += lambda * diag;
+
+    let sol = if let Some(chol) = jtj.clone().cholesky() {
+        chol.solve(&jtr)
+    } else {
+        jtj.lu().solve(&jtr)?
+    };
+    if sol.iter().any(|v| !v.is_finite()) {
+        return None;
     }
-    solve_linear(&jtj, &jtr)
+    Some(sol.as_slice().to_vec())
 }
 
 /// L∞ residual norm. Propagates NaN: if any residual is NaN the norm is NaN,
@@ -265,54 +269,30 @@ fn residual_norm(fval: &[f64]) -> f64 {
     })
 }
 
-/// Solve the linear system `A · x = b` by Gaussian elimination with partial
-/// pivoting. Pure `std`; returns `None` if the matrix is singular.
+/// Solve the linear system `A · x = b` using `nalgebra`'s partial-pivoting LU
+/// factorization. Returns `None` if the matrix is singular or ill-conditioned.
 pub fn solve_linear(a: &[Vec<f64>], b: &[f64]) -> Option<Vec<f64>> {
+    use nalgebra::{DMatrix, DVector};
+
     let n = b.len();
-    if a.len() != n || a.iter().any(|row| row.len() != n) {
+    if n == 0 || a.len() != n || a.iter().any(|row| row.len() != n) {
         return None;
     }
-    // Work on an augmented copy.
-    let mut m: Vec<Vec<f64>> = a.to_vec();
-    for (i, row) in m.iter_mut().enumerate() {
-        row.push(b[i]);
-    }
-
-    for col in 0..n {
-        // Partial pivot: find the row with the largest |value| in this column.
-        let mut pivot = col;
-        let mut max_val = m[col][col].abs();
-        for (r, row) in m.iter().enumerate().skip(col + 1) {
-            let val = row[col].abs();
-            if val > max_val {
-                max_val = val;
-                pivot = r;
-            }
-        }
-        if max_val < 1e-14 {
+    let mat = DMatrix::from_fn(n, n, |r, c| a[r][c]);
+    let rhs = DVector::from_row_slice(b);
+    let lu = mat.lu();
+    // Guard against exact/near-exact singularity matching previous pivot floor.
+    let u = lu.u();
+    for i in 0..n {
+        if u[(i, i)].abs() < 1e-14 || !u[(i, i)].is_finite() {
             return None;
         }
-        m.swap(col, pivot);
-
-        // Eliminate below.
-        for r in col + 1..n {
-            let factor = m[r][col] / m[col][col];
-            for c in col..=n {
-                m[r][c] -= factor * m[col][c];
-            }
-        }
     }
-
-    // Back substitution.
-    let mut x = vec![0.0f64; n];
-    for i in (0..n).rev() {
-        let mut sum = m[i][n];
-        for (cval, xval) in m[i][i + 1..].iter().zip(x[i + 1..].iter()) {
-            sum -= cval * xval;
-        }
-        x[i] = sum / m[i][i];
+    let sol = lu.solve(&rhs)?;
+    if sol.iter().any(|v| !v.is_finite()) {
+        return None;
     }
-    Some(x)
+    Some(sol.as_slice().to_vec())
 }
 
 #[cfg(test)]

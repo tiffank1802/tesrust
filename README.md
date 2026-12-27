@@ -1,14 +1,14 @@
 # tesrust
 
-A zero-dependency Rust port of [TESPy](https://github.com/oemof/tespy) `v0.11.4` for steady-state thermodynamic cycle simulation, with an optional FFI backend for [CoolProp](http://www.coolprop.org/).
+An idiomatic Rust port of [TESPy](https://github.com/oemof/tespy) `v0.11.4` (plus `v0.12` sorption components and native ejector models) for steady-state thermodynamic cycle simulation, with pure-Rust IAPWS-IF97 & incompressible fluid backends and an optional FFI backend for [CoolProp](http://www.coolprop.org/).
 
 ## Features
 
-- **Components**: `Source`, `Sink`, `CycleCloser`, `Pump`, `Compressor`, `Turbine`, `SteamTurbine`, `TurboCompressor`, `Valve`, `Pipe`, `SimpleHeatExchanger`, `HeatExchanger`, `Condenser`, `Desuperheater`, `NTUHeatExchanger`, `SectionedHeatExchanger`, `MovingBoundaryHeatExchanger`, `ParallelFlowHeatExchanger`, `SolarCollector`, `ParabolicTrough`, `Merge`, `Splitter`, `Separator`, `DropletSeparator`, `Drum`, `EquilibriumSeparator`, `Node`, `PowerBus`/`HeatBus`, `Generator`, `Motor`, `CombustionChamber`, `DiabaticCombustionChamber`, `CombustionEngine`, `FuelCell`, `WaterElectrolyzer`, `DisplacementMachine`, `PolynomialCompressor`, `SubsystemInterface`.
-- **Connections**: `Connection`, `PowerConnection`, `HeatConnection`, `HAConnection` (humid air), `Ref` (design/offdesign).
-- **Solver**: fixed-point presolve propagation, `StructureGraph`, Dulmage–Mendelsohn block decomposition, damped Newton solver with line search.
-- **Fluid backends**: built-in `MockFluidBackend` (zero external dependencies) and optional `CoolPropBackend` (`--features coolprop`).
-- **IO & Optimization**: JSON/CSV network export & round-trip import, schema generation, and `OptimizationProblem`.
+- **Components**: `Source`, `Sink`, `CycleCloser`, `Pump`, `Compressor`, `Turbine`, `SteamTurbine`, `TurboCompressor`, `Valve`, `Pipe`, `SimpleHeatExchanger`, `HeatExchanger`, `Condenser`, `Desuperheater`, `NTUHeatExchanger`, `SectionedHeatExchanger`, `MovingBoundaryHeatExchanger`, `ParallelFlowHeatExchanger`, `SolarCollector`, `ParabolicTrough`, `Merge`, `Splitter`, `Separator`, `DropletSeparator`, `Drum`, `EquilibriumSeparator`, `Node`, `PowerBus`/`HeatBus`, `PowerSource`/`PowerSink`, `HeatSource`/`HeatSink`, `Generator`, `Motor`, `CombustionChamber`, `DiabaticCombustionChamber`, `CombustionEngine`, `FuelCell`, `WaterElectrolyzer`, `DisplacementMachine`, `PolynomialCompressor`, `SubsystemInterface`, `Absorber`, `Desorber`, `Ejector` (`HEM 1D`, `Elbel 0D`, `Keenan/Huang 1D`), `UserDefinedEquation`.
+- **Connections**: `Connection`, `PowerConnection`, `HeatConnection`, `HAConnection` (humid air), `Ref` (design/offdesign), plus free fluid mass-fraction variables solved directly in `Network::solve()`.
+- **Solver & Mature Ecosystem Crates**: fixed-point presolve propagation, `StructureGraph`, Hopcroft–Karp + `petgraph` Tarjan SCC Dulmage–Mendelsohn block decomposition (`BlockDriver`), variable-scaled Newton with Levenberg–Marquardt rescue (`nalgebra` LU/Cholesky), and sparse Jacobian solver (`nalgebra-sparse` CSR/COO + `Network::solve_sparse`).
+- **Fluid Backends**: pure-Rust `IF97Backend` (IAPWS-IF97 Regions 1 & 4), `IncompressibleBackend` (`water`, `MEG-40%`, `MPG-40%`, `TherminolVP1`), `MockFluidBackend`, and optional `CoolPropBackend` (`--features coolprop`).
+- **Analysis, IO & Optimization**: `exergy` analysis (`ReferenceState`, `analyze_exergy`), parameter calibration (`fitting::fit_least_squares`), `OptimizationProblem`, `serde`/`serde_json` & `csv` network export/import, `thiserror` error types, and SVG/Mermaid/DOT P&ID & FluProDia diagram support.
 
 ## Quick start
 

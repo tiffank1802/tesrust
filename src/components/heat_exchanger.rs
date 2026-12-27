@@ -196,7 +196,11 @@ impl Component for HeatExchanger {
     }
 
     fn equation_keys(&self) -> Vec<EquationKey> {
-        let mut keys = vec![EquationKey::EnergyBalanceConstraints];
+        let mut keys = vec![
+            EquationKey::MassFlowEquality,
+            EquationKey::EnergyBalance,
+            EquationKey::EnergyBalanceConstraints,
+        ];
         if !self.ua.is_nan() {
             keys.push(EquationKey::UA);
         }
@@ -235,6 +239,11 @@ impl Component for HeatExchanger {
         let (i1, i2, o1, o2) = (i1.0, i2.0, o1.0, o2.0);
 
         match key {
+            EquationKey::MassFlowEquality => Some(conns[i1].base().m - conns[o1].base().m),
+            EquationKey::EnergyBalance => {
+                let q = self.base.heat.unwrap_or(self.q);
+                Some(q - Self::q_hot(conns, i1, o1))
+            }
             EquationKey::EnergyBalanceConstraints => Some(
                 conns[i1].base().m * (conns[o1].base().h - conns[i1].base().h)
                     + conns[i2].base().m * (conns[o2].base().h - conns[i2].base().h),
@@ -275,6 +284,29 @@ impl Component for HeatExchanger {
         }
     }
 
+    fn eval_residuals(
+        &self,
+        key: &EquationKey,
+        conns: &[Connection],
+        backend: &dyn FluidBackend,
+    ) -> Vec<f64> {
+        if *key == EquationKey::MassFlowEquality {
+            let (Some(i1), Some(i2), Some(o1), Some(o2)) = (
+                self.base.inl.first(),
+                self.base.inl.get(1),
+                self.base.outl.first(),
+                self.base.outl.get(1),
+            ) else {
+                return Vec::new();
+            };
+            return vec![
+                conns[i1.0].base().m - conns[o1.0].base().m,
+                conns[i2.0].base().m - conns[o2.0].base().m,
+            ];
+        }
+        self.eval_residual(key, conns, backend).into_iter().collect()
+    }
+
     fn dependents(
         &self,
         key: &EquationKey,
@@ -289,6 +321,21 @@ impl Component for HeatExchanger {
             }
         };
         match key {
+            EquationKey::MassFlowEquality => {
+                let mut v = Vec::new();
+                all(i1, Quantity::MassFlow, &mut v);
+                all(o1, Quantity::MassFlow, &mut v);
+                all(i2, Quantity::MassFlow, &mut v);
+                all(o2, Quantity::MassFlow, &mut v);
+                v
+            }
+            EquationKey::EnergyBalance => {
+                let mut v = Vec::new();
+                all(i1, Quantity::MassFlow, &mut v);
+                all(i1, Quantity::Enthalpy, &mut v);
+                all(o1, Quantity::Enthalpy, &mut v);
+                v
+            }
             EquationKey::EnergyBalanceConstraints => {
                 let mut v = Vec::new();
                 all(i1, Quantity::MassFlow, &mut v);
@@ -346,6 +393,25 @@ impl Component for HeatExchanger {
 
     fn comp_vars(&self) -> Vec<CompVar> {
         vec![CompVar::Heat]
+    }
+
+    fn comp_var_value(&self, var: CompVar) -> f64 {
+        match var {
+            CompVar::Heat => self.base.heat.unwrap_or(self.q),
+            CompVar::Power => self.base.power.unwrap_or(f64::NAN),
+        }
+    }
+
+    fn set_comp_var(&mut self, var: CompVar, value: f64) {
+        match var {
+            CompVar::Heat => {
+                self.q = value;
+                self.base.heat = Some(value);
+            }
+            CompVar::Power => {
+                self.base.power = Some(value);
+            }
+        }
     }
 }
 
@@ -411,6 +477,18 @@ impl Component for Condenser {
             self.base.eval_residual(key, conns, backend)
         }
     }
+    fn eval_residuals(
+        &self,
+        key: &EquationKey,
+        conns: &[Connection],
+        backend: &dyn FluidBackend,
+    ) -> Vec<f64> {
+        if *key == EquationKey::Subcooling {
+            self.eval_residual(key, conns, backend).into_iter().collect()
+        } else {
+            self.base.eval_residuals(key, conns, backend)
+        }
+    }
     fn dependents(&self, key: &EquationKey) -> Vec<(crate::connections::ConnId, Quantity)> {
         if *key == EquationKey::Subcooling {
             let mut v = Vec::new();
@@ -429,6 +507,12 @@ impl Component for Condenser {
     }
     fn comp_vars(&self) -> Vec<CompVar> {
         self.base.comp_vars()
+    }
+    fn comp_var_value(&self, var: CompVar) -> f64 {
+        self.base.comp_var_value(var)
+    }
+    fn set_comp_var(&mut self, var: CompVar, value: f64) {
+        self.base.set_comp_var(var, value);
     }
 }
 
@@ -483,6 +567,18 @@ impl Component for Desuperheater {
             self.base.eval_residual(key, conns, backend)
         }
     }
+    fn eval_residuals(
+        &self,
+        key: &EquationKey,
+        conns: &[Connection],
+        backend: &dyn FluidBackend,
+    ) -> Vec<f64> {
+        if *key == EquationKey::SaturatedGas {
+            self.eval_residual(key, conns, backend).into_iter().collect()
+        } else {
+            self.base.eval_residuals(key, conns, backend)
+        }
+    }
     fn dependents(&self, key: &EquationKey) -> Vec<(crate::connections::ConnId, Quantity)> {
         if *key == EquationKey::SaturatedGas {
             let mut v = Vec::new();
@@ -497,6 +593,12 @@ impl Component for Desuperheater {
     }
     fn comp_vars(&self) -> Vec<CompVar> {
         self.base.comp_vars()
+    }
+    fn comp_var_value(&self, var: CompVar) -> f64 {
+        self.base.comp_var_value(var)
+    }
+    fn set_comp_var(&mut self, var: CompVar, value: f64) {
+        self.base.set_comp_var(var, value);
     }
 }
 
@@ -580,11 +682,29 @@ impl Component for ParallelFlowHeatExchanger {
             self.base.eval_residual(key, conns, backend)
         }
     }
+    fn eval_residuals(
+        &self,
+        key: &EquationKey,
+        conns: &[Connection],
+        backend: &dyn FluidBackend,
+    ) -> Vec<f64> {
+        if *key == EquationKey::UA {
+            self.eval_residual(key, conns, backend).into_iter().collect()
+        } else {
+            self.base.eval_residuals(key, conns, backend)
+        }
+    }
     fn dependents(&self, key: &EquationKey) -> Vec<(crate::connections::ConnId, Quantity)> {
         self.base.dependents(key)
     }
     fn comp_vars(&self) -> Vec<CompVar> {
         self.base.comp_vars()
+    }
+    fn comp_var_value(&self, var: CompVar) -> f64 {
+        self.base.comp_var_value(var)
+    }
+    fn set_comp_var(&mut self, var: CompVar, value: f64) {
+        self.base.set_comp_var(var, value);
     }
 }
 

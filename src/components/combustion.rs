@@ -39,7 +39,9 @@ impl CombustionGases {
         let mut g = CombustionGases::default();
         for (name, hf) in [
             ("hydrogen", 0.0),
+            ("H2", 0.0),
             ("methane", -74.6),
+            ("CH4", -74.6),
             ("ethane", -84.0),
             ("propane", -103.8),
             ("butane", -125.7),
@@ -256,8 +258,9 @@ impl CombustionChamber {
             .ok()
     }
 
-    /// Compute the stoichiometry residual (max absolute per-fluid residual).
-    fn stoichiometry_residual(
+    /// Compute the signed per-fluid stoichiometry residuals (one per fluid in
+    /// `data.fluid_eqs_list`).
+    fn stoichiometry_residuals(
         conns: &[Connection],
         inl: &[ConnId],
         outl: &[ConnId],
@@ -265,8 +268,11 @@ impl CombustionChamber {
         data: &CombustionData,
         lamb: f64,
         f_nox: f64,
-    ) -> Option<f64> {
+    ) -> Vec<f64> {
         let (inls, outls) = Self::connections(conns, inl, outl);
+        if outls.is_empty() {
+            return Vec::new();
+        }
         let out = &outls[0];
         let m_out = conns[out.0].base().m;
 
@@ -325,7 +331,7 @@ impl CombustionChamber {
                 / Self::molar_mass_kgmol(backend, "N2");
         }
 
-        let mut max_abs = 0.0_f64;
+        let mut residuals = Vec::with_capacity(data.fluid_eqs_list.len());
         for fluid in &data.fluid_eqs_list {
             let dm = if fluid == "CO2" {
                 (n_c - n_c_exc) * Self::molar_mass_kgmol(backend, "CO2")
@@ -341,7 +347,9 @@ impl CombustionChamber {
                 };
                 dn * Self::molar_mass_kgmol(backend, "O2")
             } else if data.fuel_list.iter().any(|f| f == fluid) {
-                let fd = data.fuels.get(fluid)?;
+                let Some(fd) = data.fuels.get(fluid) else {
+                    continue;
+                };
                 let n_fuel_exc = if lamb_val < 1.0 {
                     -(n_oxygen / n_oxygen_stoich - 1.0) * n_oxygen_stoich
                         / (fd.struct_.h / 4.0 + fd.struct_.c - fd.struct_.o / 2.0)
@@ -376,9 +384,27 @@ impl CombustionChamber {
                 res += fraction(&conns[i.0], fluid) * conns[i.0].base().m;
             }
             res -= fraction(&conns[out.0], fluid) * m_out;
-            max_abs = max_abs.max(res.abs());
+            residuals.push(res);
         }
-        Some(max_abs)
+        residuals
+    }
+
+    /// Compute the stoichiometry residual (max absolute per-fluid residual).
+    fn stoichiometry_residual(
+        conns: &[Connection],
+        inl: &[ConnId],
+        outl: &[ConnId],
+        backend: &dyn FluidBackend,
+        data: &CombustionData,
+        lamb: f64,
+        f_nox: f64,
+    ) -> Option<f64> {
+        let vals = Self::stoichiometry_residuals(conns, inl, outl, backend, data, lamb, f_nox);
+        if vals.is_empty() {
+            None
+        } else {
+            Some(vals.into_iter().fold(0.0_f64, |acc, v| acc.max(v.abs())))
+        }
     }
 
     /// The thermal input `ti = LHV · (Σ m_in·x_fuel - m_out·x_fuel)`.
@@ -537,6 +563,30 @@ impl Component for CombustionChamber {
             _ => None,
         }
     }
+    fn eval_residuals(
+        &self,
+        key: &EquationKey,
+        conns: &[Connection],
+        backend: &dyn FluidBackend,
+    ) -> Vec<f64> {
+        if *key == EquationKey::Stoichiometry {
+            let Some(data) =
+                build_combustion_data(conns, &self.base.inl, &self.base.outl, backend, &self.gases)
+            else {
+                return Vec::new();
+            };
+            return Self::stoichiometry_residuals(
+                conns,
+                &self.base.inl,
+                &self.base.outl,
+                backend,
+                &data,
+                self.params.lamb,
+                self.params.f_nox,
+            );
+        }
+        self.eval_residual(key, conns, backend).into_iter().collect()
+    }
     fn dependents(&self, key: &EquationKey) -> Vec<(ConnId, Quantity)> {
         let mut v = Vec::new();
         for id in self.base.inl.iter().chain(self.base.outl.iter()) {
@@ -554,7 +604,7 @@ impl Component for CombustionChamber {
         v
     }
     fn comp_vars(&self) -> Vec<CompVar> {
-        vec![CompVar::Heat]
+        Vec::new()
     }
 }
 

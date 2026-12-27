@@ -2,17 +2,17 @@
 //!
 //! A [`FluidBackend`] implementation that calls into the CoolProp shared
 //! library via its C API (`CoolProp/CoolPropLib.h`). It is compiled only when
-//! the `coolprop` Cargo feature is enabled, so the default build stays
-//! dependency-free (DIRECTIVES.md §3). Linking requires the CoolProp shared
-//! library (`libCoolProp.so` / `CoolProp.dll`) to be present at link time; the
-//! crate does not bundle it.
+//! the `coolprop` Cargo feature is enabled, so the default build stays pure
+//! Rust without external C libraries. Linking requires the CoolProp shared
+//! library (`libCoolProp.so` / `libCoolProp.dylib` / `CoolProp.dll`) to be
+//! present at link time; the crate does not bundle it.
 //!
 //! Two entry points are used:
 //! - [`PropsSI`]: the one-shot property solver for single-fluid (and
 //!   simple-mixture) lookups. All values are SI.
 //! - The `AbstractState` handle API ([`AbstractState_factory`] et al.) for
 //!   mixtures, where the composition must be set explicitly and several
-//! outputs are read in one update call.
+//!   outputs are read in one update call.
 //!
 //! Mass-specific quantities (enthalpy `J/kg`, entropy `J/(kg·K)`, specific
 //! volume `m³/kg`) are converted from CoolProp's molar-basis outputs using
@@ -228,6 +228,7 @@ impl CoolPropBackend {
     }
 
     /// One-shot `HAPropsSI` call (humid-air properties, three input pairs).
+    #[allow(clippy::too_many_arguments)]
     fn ha_props_si_raw(
         &self,
         output: &str,
@@ -274,7 +275,7 @@ impl CoolPropBackend {
         v1: f64,
         v2: f64,
     ) -> Result<(f64, f64, f64, f64, f64, f64)> {
-        let fluid_str = fluids.join(",");
+        let fluid_str = fluids.join("&");
         let handle = self.handle(&fluid_str)?;
 
         // Set mass fractions for mixtures (single fluid: skip).
@@ -374,6 +375,56 @@ impl CoolPropBackend {
             .trim()
             .to_string();
         s.parse::<f64>().ok()
+    }
+
+    /// Ideal-gas / Dalton mass-weighted enthalpy of a gas mixture at `(p, T)`.
+    ///
+    /// Mirrors TESPy's `h_mix_pT` for `MixingRule::IDEAL` and
+    /// `MixingRule::FORCED_GAS`: evaluates each component at its partial
+    /// pressure (clamped below saturation pressure for `FORCED_GAS` so
+    /// condensable species like H2O remain in the vapour phase for combustion
+    /// reference-state calculations).
+    fn h_mix_pt_ideal(
+        &self,
+        fluids: &[&str],
+        x: &[f64],
+        p: f64,
+        t: f64,
+        forced_gas: bool,
+    ) -> Result<f64> {
+        let mut n_tot = 0.0;
+        let mut moles = Vec::with_capacity(fluids.len());
+        for (f, &xi) in fluids.iter().zip(x.iter()) {
+            if xi.abs() <= 1e-12 {
+                moles.push(0.0);
+                continue;
+            }
+            let m = self.molar_mass_kgmol(f).unwrap_or(0.029);
+            let ni = xi.max(0.0) / m;
+            n_tot += ni;
+            moles.push(ni);
+        }
+        if n_tot <= 0.0 {
+            return Err(TESPyError::Network("empty mixture in h_mix_pt".into()));
+        }
+        let mut h_mix = 0.0;
+        for ((f, &xi), &ni) in fluids.iter().zip(x.iter()).zip(moles.iter()) {
+            if xi.abs() <= 1e-12 {
+                continue;
+            }
+            let yi = (ni / n_tot).clamp(1e-6, 1.0);
+            let mut p_eval = (yi * p).max(100.0);
+            if forced_gas {
+                if let Ok(p_sat) = self.props_si("P", "T", t, "Q", 1.0, f) {
+                    if p_sat.is_finite() && p_sat > 10.0 && p_eval >= p_sat * 0.95 {
+                        p_eval = (p_sat * 0.5).max(10.0);
+                    }
+                }
+            }
+            let hi = self.props_si("H", "P", p_eval, "T", t, f)?;
+            h_mix += xi * hi;
+        }
+        Ok(h_mix)
     }
 }
 
@@ -513,13 +564,17 @@ impl FluidBackend for CoolPropBackend {
         x: &[f64],
         p: f64,
         t: f64,
-        _rule: MixingRule,
+        rule: MixingRule,
     ) -> Result<f64> {
-        if fluids.len() == 1 {
+        if fluids.len() == 1 && rule != MixingRule::FORCED_GAS {
             return self.h_pt(fluids[0], p, t);
         }
-        let (_, _, _, h, _, _) = self.update_common(fluids, x, "PT", p, t)?;
-        Ok(h)
+        if matches!(rule, MixingRule::IDEAL | MixingRule::FORCED_GAS) {
+            return self.h_mix_pt_ideal(fluids, x, p, t, rule == MixingRule::FORCED_GAS);
+        }
+        self.update_common(fluids, x, "PT", p, t)
+            .map(|r| r.3)
+            .or_else(|_| self.h_mix_pt_ideal(fluids, x, p, t, false))
     }
 
     fn t_mix_ph(
@@ -528,10 +583,37 @@ impl FluidBackend for CoolPropBackend {
         x: &[f64],
         p: f64,
         h: f64,
-        _rule: MixingRule,
+        rule: MixingRule,
     ) -> Result<f64> {
-        let (t, _, _, _, _, _) = self.update_common(fluids, x, "PH", p, h)?;
-        Ok(t)
+        if fluids.len() == 1 {
+            return self.props_si("T", "P", p, "H", h, fluids[0]);
+        }
+        if !matches!(rule, MixingRule::IDEAL | MixingRule::FORCED_GAS) {
+            if let Ok((t, _, _, _, _, _)) = self.update_common(fluids, x, "PH", p, h) {
+                return Ok(t);
+            }
+        }
+        // Invert h_mix_pt_ideal(T) = h by bisection (robust across combustion T ranges).
+        let forced = rule == MixingRule::FORCED_GAS;
+        let mut lo = 200.0;
+        let mut hi = 3500.0;
+        let h_lo = self.h_mix_pt_ideal(fluids, x, p, lo, forced)?;
+        if h <= h_lo {
+            return Ok(lo);
+        }
+        for _ in 0..60 {
+            let mid = 0.5 * (lo + hi);
+            let h_mid = self.h_mix_pt_ideal(fluids, x, p, mid, forced)?;
+            if (h_mid - h).abs() < 1e-3 || (hi - lo) < 1e-6 {
+                return Ok(mid);
+            }
+            if h_mid < h {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        Ok(0.5 * (lo + hi))
     }
 
     fn s_mix_ph(
@@ -624,7 +706,7 @@ mod tests {
     #[test]
     #[cfg(feature = "coolprop")]
     fn coolprop_water_enthalpy_at_reference() {
-        let mut b = CoolPropBackend::new();
+        let b = CoolPropBackend::new();
         // Water at 1 bar, 298.15 K: enthalpy should be a positive, finite value.
         let h = b.h_pt("water", 101325.0, 298.15).unwrap();
         assert!(h.is_finite() && h > 0.0);
@@ -633,7 +715,7 @@ mod tests {
     #[test]
     #[cfg(feature = "coolprop")]
     fn coolprop_molar_mass_water() {
-        let mut b = CoolPropBackend::new();
+        let b = CoolPropBackend::new();
         // Water molar mass ~18.015 g/mol.
         let m = b.molar_mass("water");
         assert!((m - 18.015).abs() < 0.01);

@@ -1,6 +1,6 @@
 # Installation & CoolProp
 
-## 1. Installation standard (zéro dépendance)
+## 1. Installation standard (100 % Rust pur)
 
 Ajoute `tesrust` dans le `Cargo.toml` de ton projet :
 
@@ -9,7 +9,7 @@ Ajoute `tesrust` dans le `Cargo.toml` de ton projet :
 tesrust = "0.1"
 ```
 
-Par défaut, la crate compile sans aucune dépendance externe et utilise `MockFluidBackend` (modèle de gaz parfait analytique utile pour les tests rapides, le prototypage topologique et le CI).
+Par défaut, la crate compile en Rust pur (sans bibliothèque C externe) en s'appuyant sur des crates matures de l'écosystème (`nalgebra`, `nalgebra-sparse`, `petgraph`, `serde`, `serde_json`, `csv`, `thiserror`), et inclut trois backends fluides natifs : `IF97Backend` (eau/vapeur IAPWS-IF97 Régions 1 & 4), `IncompressibleBackend` (eau, `MEG-40%`, `MPG-40%`, `TherminolVP1`) et `MockFluidBackend`.
 
 ---
 

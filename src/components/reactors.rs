@@ -72,7 +72,14 @@ impl FuelCell {
     /// Set the power output (W).
     pub fn set_p(&mut self, p: f64) {
         self.p = p;
+        self.base.power = Some(p);
         self.base.params.set("P", SimpleDataContainer::with_value(p, p, None));
+    }
+    /// Set the cooling heat output (W).
+    pub fn set_q(&mut self, q: f64) {
+        self.q = q;
+        self.base.heat = Some(q);
+        self.base.params.set("Q", SimpleDataContainer::with_value(q, q, None));
     }
     /// Set the efficiency.
     pub fn set_eta(&mut self, eta: f64) {
@@ -80,7 +87,7 @@ impl FuelCell {
         self.base.params.set("eta", SimpleDataContainer::with_value(eta, eta, None));
     }
 
-    /// The computed power `calc_P` (mirrors TESPy).
+    /// The computed power `calc_P` (mirrors TESPy, negative for power output).
     fn calc_p(
         conns: &[Connection],
         inl: &[ConnId],
@@ -96,10 +103,10 @@ impl FuelCell {
         let h_refh2o = ref_enthalpy(out2, backend);
         let h_refo2 = ref_enthalpy(in2, backend);
         let h_refh2 = ref_enthalpy(in3, backend);
-        in3.base().m * (in3.base().h - h_refh2 - e0)
-            + in2.base().m * (in2.base().h - h_refo2)
-            - in1.base().m * (out1.base().h - in1.base().h)
-            - out2.base().m * (out2.base().h - h_refh2o)
+        -in3.base().m * (in3.base().h - h_refh2 + e0)
+            - in2.base().m * (in2.base().h - h_refo2)
+            + in1.base().m * (out1.base().h - in1.base().h)
+            + out2.base().m * (out2.base().h - h_refh2o)
     }
 }
 
@@ -124,16 +131,14 @@ impl Component for FuelCell {
             EquationKey::MassFlowEquality,
             EquationKey::ReactorMassFlow,
             EquationKey::EnergyBalance,
+            EquationKey::Heat,
             EquationKey::PressureEquality,
         ];
-        if !self.p.is_nan() {
+        if !self.base.power_outl.is_empty() {
             keys.push(EquationKey::EnergyConnectorBalance);
         }
         if !self.eta.is_nan() {
             keys.push(EquationKey::EtaFunc);
-        }
-        if !self.q.is_nan() {
-            keys.push(EquationKey::Heat);
         }
         if !self.e.is_nan() {
             keys.push(EquationKey::SpecificEnergy);
@@ -148,52 +153,85 @@ impl Component for FuelCell {
     ) -> Option<f64> {
         let inl: Vec<ConnId> = self.base.inl.clone();
         let outl: Vec<ConnId> = self.base.outl.clone();
+        if inl.len() < 3 || outl.len() < 2 {
+            return None;
+        }
+        let p_val = self.base.power.unwrap_or(self.p);
+        let q_val = self.base.heat.unwrap_or(self.q);
         match key {
+            EquationKey::MassFlowEquality => Some(conns[inl[0].0].base().m - conns[outl[0].0].base().m),
+            EquationKey::PressureEquality => Some(conns[inl[0].0].base().p - conns[outl[0].0].base().p),
             EquationKey::ReactorMassFlow => {
-                // Two scalarized equations (O2 in = x_o2*m_out1; H2 in = (1-x_o2)*m_out1).
+                // Two scalarized equations (O2 in = x_o2*m_out2; H2 in = (1-x_o2)*m_out2).
                 let m_o2 = backend.molar_mass("O2") / 1000.0;
                 let m_h2 = backend.molar_mass("H2") / 1000.0;
                 let x_o2 = m_o2 / (m_o2 + 2.0 * m_h2);
-                let out1 = conns[outl[1].0].base().m;
-                let r1 = x_o2 * out1 - conns[inl[1].0].base().m;
-                let r2 = (1.0 - x_o2) * out1 - conns[inl[2].0].base().m;
-                Some(r1.max(r2.abs()))
+                let out_h2o = conns[outl[1].0].base().m;
+                let r1 = x_o2 * out_h2o - conns[inl[1].0].base().m;
+                let r2 = (1.0 - x_o2) * out_h2o - conns[inl[2].0].base().m;
+                Some(r1.abs().max(r2.abs()))
             }
             EquationKey::EnergyBalance => {
                 let e0 = calc_e0(backend, "H2");
                 let cp = Self::calc_p(conns, &inl, &outl, e0, backend);
-                Some(self.p - cp)
+                Some(p_val - cp)
             }
             EquationKey::EtaFunc => {
                 let e0 = calc_e0(backend, "H2");
                 let m_h2 = conns[inl[2].0].base().m;
-                Some(self.p - self.eta * m_h2 * e0)
+                Some(p_val + self.eta * m_h2 * e0)
             }
             EquationKey::Heat => {
-                // Q = m_in1 (h_out1 - h_in1)
+                // Q = m_in1 (h_in1 - h_out1) (heat rejected to cooling water, negative)
                 let i = &conns[inl[0].0];
                 let o = &conns[outl[0].0];
-                Some(self.q - i.base().m * (o.base().h - i.base().h))
+                Some(q_val - i.base().m * (i.base().h - o.base().h))
             }
             EquationKey::SpecificEnergy => {
-                let m_h2 = conns[outl[1].0].base().m;
-                Some(self.p - m_h2 * self.e)
+                let m_h2 = conns[inl[2].0].base().m;
+                Some(p_val - m_h2 * self.e)
             }
             EquationKey::EnergyConnectorBalance => {
                 if let Some(pid) = self.base.power_outl.first() {
-                    Some(conns[pid.0].base().m * 0.0 - self.p)
+                    Some(conns.get(pid.0).map(|c| c.base().m * 0.0).unwrap_or(0.0) - p_val)
                 } else {
-                    Some(-self.p)
+                    Some(-p_val)
                 }
             }
             _ => None,
         }
     }
+    fn eval_residuals(
+        &self,
+        key: &EquationKey,
+        conns: &[Connection],
+        backend: &dyn FluidBackend,
+    ) -> Vec<f64> {
+        if *key == EquationKey::ReactorMassFlow {
+            if self.base.inl.len() < 3 || self.base.outl.len() < 2 {
+                return Vec::new();
+            }
+            let m_o2 = backend.molar_mass("O2") / 1000.0;
+            let m_h2 = backend.molar_mass("H2") / 1000.0;
+            let x_o2 = m_o2 / (m_o2 + 2.0 * m_h2);
+            let out_h2o = conns[self.base.outl[1].0].base().m;
+            return vec![
+                x_o2 * out_h2o - conns[self.base.inl[1].0].base().m,
+                (1.0 - x_o2) * out_h2o - conns[self.base.inl[2].0].base().m,
+            ];
+        }
+        self.eval_residual(key, conns, backend).into_iter().collect()
+    }
     fn dependents(&self, key: &EquationKey) -> Vec<(ConnId, Quantity)> {
         let mut v = Vec::new();
         for id in self.base.inl.iter().chain(self.base.outl.iter()) {
             match key {
-                EquationKey::ReactorMassFlow => v.push((*id, Quantity::MassFlow)),
+                EquationKey::MassFlowEquality | EquationKey::ReactorMassFlow => {
+                    v.push((*id, Quantity::MassFlow));
+                }
+                EquationKey::PressureEquality => {
+                    v.push((*id, Quantity::Pressure));
+                }
                 EquationKey::EnergyBalance | EquationKey::EtaFunc | EquationKey::Heat | EquationKey::SpecificEnergy => {
                     v.push((*id, Quantity::MassFlow));
                     v.push((*id, Quantity::Enthalpy));
@@ -205,6 +243,24 @@ impl Component for FuelCell {
     }
     fn comp_vars(&self) -> Vec<CompVar> {
         vec![CompVar::Power, CompVar::Heat]
+    }
+    fn comp_var_value(&self, var: CompVar) -> f64 {
+        match var {
+            CompVar::Power => self.base.power.unwrap_or(self.p),
+            CompVar::Heat => self.base.heat.unwrap_or(self.q),
+        }
+    }
+    fn set_comp_var(&mut self, var: CompVar, value: f64) {
+        match var {
+            CompVar::Power => {
+                self.p = value;
+                self.base.power = Some(value);
+            }
+            CompVar::Heat => {
+                self.q = value;
+                self.base.heat = Some(value);
+            }
+        }
     }
 }
 
@@ -239,7 +295,14 @@ impl WaterElectrolyzer {
     /// Set the power input (W).
     pub fn set_p(&mut self, p: f64) {
         self.p = p;
+        self.base.power = Some(p);
         self.base.params.set("P", SimpleDataContainer::with_value(p, p, None));
+    }
+    /// Set the cooling heat output (W).
+    pub fn set_q(&mut self, q: f64) {
+        self.q = q;
+        self.base.heat = Some(q);
+        self.base.params.set("Q", SimpleDataContainer::with_value(q, q, None));
     }
     /// Set the efficiency.
     pub fn set_eta(&mut self, eta: f64) {
@@ -265,7 +328,7 @@ impl WaterElectrolyzer {
         -in2.base().m * (in2.base().h - h_refh2o)
             + in1.base().m * (out1.base().h - in1.base().h)
             + out2.base().m * (out2.base().h - h_refo2)
-            - out3.base().m * (out3.base().h - h_refh2 + e0)
+            + out3.base().m * (out3.base().h - h_refh2 + e0)
     }
 }
 
@@ -288,16 +351,16 @@ impl Component for WaterElectrolyzer {
     fn equation_keys(&self) -> Vec<EquationKey> {
         let mut keys = vec![
             EquationKey::MassFlowEquality,
+            EquationKey::ReactorMassFlow,
             EquationKey::EnergyBalance,
+            EquationKey::Heat,
+            EquationKey::PressureEquality,
         ];
-        if !self.p.is_nan() {
+        if !self.base.power_inl.is_empty() {
             keys.push(EquationKey::EnergyConnectorBalance);
         }
         if !self.eta.is_nan() {
             keys.push(EquationKey::EtaFunc);
-        }
-        if !self.q.is_nan() {
-            keys.push(EquationKey::Heat);
         }
         if !self.e.is_nan() {
             keys.push(EquationKey::SpecificEnergy);
@@ -312,11 +375,27 @@ impl Component for WaterElectrolyzer {
     ) -> Option<f64> {
         let inl: Vec<ConnId> = self.base.inl.clone();
         let outl: Vec<ConnId> = self.base.outl.clone();
+        if inl.len() < 2 || outl.len() < 3 {
+            return None;
+        }
+        let p_val = self.base.power.unwrap_or(self.p);
+        let q_val = self.base.heat.unwrap_or(self.q);
         match key {
+            EquationKey::MassFlowEquality => Some(conns[inl[0].0].base().m - conns[outl[0].0].base().m),
+            EquationKey::PressureEquality => Some(conns[inl[0].0].base().p - conns[outl[0].0].base().p),
+            EquationKey::ReactorMassFlow => {
+                let m_o2 = backend.molar_mass("O2") / 1000.0;
+                let m_h2 = backend.molar_mass("H2") / 1000.0;
+                let x_o2 = m_o2 / (m_o2 + 2.0 * m_h2);
+                let in_h2o = conns[inl[1].0].base().m;
+                let r1 = x_o2 * in_h2o - conns[outl[1].0].base().m;
+                let r2 = (1.0 - x_o2) * in_h2o - conns[outl[2].0].base().m;
+                Some(r1.abs().max(r2.abs()))
+            }
             EquationKey::EnergyBalance => {
                 let e0 = calc_e0(backend, "H2");
                 let cp = Self::calc_p(conns, &inl, &outl, e0, backend);
-                Some(self.p - cp)
+                Some(p_val - cp)
             }
             EquationKey::GasTemperature => {
                 let o2 = &conns[outl[1].0];
@@ -328,31 +407,58 @@ impl Component for WaterElectrolyzer {
             EquationKey::EtaFunc => {
                 let e0 = calc_e0(backend, "H2");
                 let m_h2 = conns[outl[2].0].base().m;
-                Some(self.p * self.eta - m_h2 * e0)
+                Some(p_val * self.eta - m_h2 * e0)
             }
             EquationKey::Heat => {
                 let i = &conns[inl[0].0];
                 let o = &conns[outl[0].0];
-                Some(self.q - i.base().m * (i.base().h - o.base().h))
+                Some(q_val - i.base().m * (i.base().h - o.base().h))
             }
             EquationKey::SpecificEnergy => {
                 let m_h2 = conns[outl[2].0].base().m;
-                Some(self.p - m_h2 * self.e)
+                Some(p_val - m_h2 * self.e)
             }
             EquationKey::EnergyConnectorBalance => {
                 if let Some(pid) = self.base.power_inl.first() {
-                    Some(conns[pid.0].base().m * 0.0 - self.p)
+                    Some(conns.get(pid.0).map(|c| c.base().m * 0.0).unwrap_or(0.0) - p_val)
                 } else {
-                    Some(-self.p)
+                    Some(-p_val)
                 }
             }
             _ => None,
         }
     }
+    fn eval_residuals(
+        &self,
+        key: &EquationKey,
+        conns: &[Connection],
+        backend: &dyn FluidBackend,
+    ) -> Vec<f64> {
+        if *key == EquationKey::ReactorMassFlow {
+            if self.base.inl.len() < 2 || self.base.outl.len() < 3 {
+                return Vec::new();
+            }
+            let m_o2 = backend.molar_mass("O2") / 1000.0;
+            let m_h2 = backend.molar_mass("H2") / 1000.0;
+            let x_o2 = m_o2 / (m_o2 + 2.0 * m_h2);
+            let in_h2o = conns[self.base.inl[1].0].base().m;
+            return vec![
+                x_o2 * in_h2o - conns[self.base.outl[1].0].base().m,
+                (1.0 - x_o2) * in_h2o - conns[self.base.outl[2].0].base().m,
+            ];
+        }
+        self.eval_residual(key, conns, backend).into_iter().collect()
+    }
     fn dependents(&self, key: &EquationKey) -> Vec<(ConnId, Quantity)> {
         let mut v = Vec::new();
         for id in self.base.inl.iter().chain(self.base.outl.iter()) {
             match key {
+                EquationKey::MassFlowEquality | EquationKey::ReactorMassFlow => {
+                    v.push((*id, Quantity::MassFlow));
+                }
+                EquationKey::PressureEquality => {
+                    v.push((*id, Quantity::Pressure));
+                }
                 EquationKey::EnergyBalance | EquationKey::EtaFunc | EquationKey::Heat | EquationKey::SpecificEnergy => {
                     v.push((*id, Quantity::MassFlow));
                     v.push((*id, Quantity::Enthalpy));
@@ -364,6 +470,24 @@ impl Component for WaterElectrolyzer {
     }
     fn comp_vars(&self) -> Vec<CompVar> {
         vec![CompVar::Power, CompVar::Heat]
+    }
+    fn comp_var_value(&self, var: CompVar) -> f64 {
+        match var {
+            CompVar::Power => self.base.power.unwrap_or(self.p),
+            CompVar::Heat => self.base.heat.unwrap_or(self.q),
+        }
+    }
+    fn set_comp_var(&mut self, var: CompVar, value: f64) {
+        match var {
+            CompVar::Power => {
+                self.p = value;
+                self.base.power = Some(value);
+            }
+            CompVar::Heat => {
+                self.q = value;
+                self.base.heat = Some(value);
+            }
+        }
     }
 }
 
