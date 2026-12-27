@@ -213,7 +213,7 @@ impl CombustionChamber {
         self.gases.add_fluid(fluid, hf, lhv);
     }
 
-    fn connections(conns: &[Connection], inl: &[ConnId], outl: &[ConnId]) -> (Vec<ConnId>, Vec<ConnId>) {
+    fn connections(_conns: &[Connection], inl: &[ConnId], outl: &[ConnId]) -> (Vec<ConnId>, Vec<ConnId>) {
         (inl.to_vec(), outl.to_vec())
     }
 

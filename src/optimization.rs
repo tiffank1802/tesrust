@@ -87,7 +87,6 @@ impl ConstraintBound {
 }
 
 /// An optimization problem wrapping a model.
-#[derive(Debug, Clone)]
 pub struct OptimizationProblem {
     model: Box<dyn OptimizationModel>,
     /// Flat decision variables and their bounds.

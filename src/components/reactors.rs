@@ -88,14 +88,14 @@ impl FuelCell {
         e0: f64,
         backend: &dyn FluidBackend,
     ) -> f64 {
-        let in1 = conns[inl[0].0];
-        let in2 = conns[inl[1].0];
-        let in3 = conns[inl[2].0];
-        let out1 = conns[outl[0].0];
-        let out2 = conns[outl[1].0];
-        let h_refh2o = ref_enthalpy(&out2, backend);
-        let h_refo2 = ref_enthalpy(&in2, backend);
-        let h_refh2 = ref_enthalpy(&in3, backend);
+        let in1 = &conns[inl[0].0];
+        let in2 = &conns[inl[1].0];
+        let in3 = &conns[inl[2].0];
+        let out1 = &conns[outl[0].0];
+        let out2 = &conns[outl[1].0];
+        let h_refh2o = ref_enthalpy(out2, backend);
+        let h_refo2 = ref_enthalpy(in2, backend);
+        let h_refh2 = ref_enthalpy(in3, backend);
         in3.base().m * (in3.base().h - h_refh2 - e0)
             + in2.base().m * (in2.base().h - h_refo2)
             - in1.base().m * (out1.base().h - in1.base().h)
@@ -254,14 +254,14 @@ impl WaterElectrolyzer {
         e0: f64,
         backend: &dyn FluidBackend,
     ) -> f64 {
-        let in1 = conns[inl[0].0];
-        let in2 = conns[inl[1].0];
-        let out1 = conns[outl[0].0];
-        let out2 = conns[outl[1].0];
-        let out3 = conns[outl[2].0];
-        let h_refh2o = ref_enthalpy(&in2, backend);
-        let h_refo2 = ref_enthalpy(&out2, backend);
-        let h_refh2 = ref_enthalpy(&out3, backend);
+        let in1 = &conns[inl[0].0];
+        let in2 = &conns[inl[1].0];
+        let out1 = &conns[outl[0].0];
+        let out2 = &conns[outl[1].0];
+        let out3 = &conns[outl[2].0];
+        let h_refh2o = ref_enthalpy(in2, backend);
+        let h_refo2 = ref_enthalpy(out2, backend);
+        let h_refh2 = ref_enthalpy(out3, backend);
         -in2.base().m * (in2.base().h - h_refh2o)
             + in1.base().m * (out1.base().h - in1.base().h)
             + out2.base().m * (out2.base().h - h_refo2)
@@ -389,7 +389,7 @@ mod tests {
 
     #[test]
     fn fuel_cell_calc_p_evaluates() {
-        let fc = FuelCell::new(CompId(0), "fc");
+        let mut fc = FuelCell::new(CompId(0), "fc");
         fc.base.inl = vec![ConnId(0), ConnId(1), ConnId(2)];
         fc.base.outl = vec![ConnId(3), ConnId(4)];
         let b = MockFluidBackend::new();
@@ -407,7 +407,7 @@ mod tests {
 
     #[test]
     fn water_electrolyzer_eta_residual() {
-        let we = WaterElectrolyzer::new(CompId(0), "we");
+        let mut we = WaterElectrolyzer::new(CompId(0), "we");
         we.set_p(1e6);
         we.set_eta(0.8);
         we.base.inl = vec![ConnId(0), ConnId(1)];

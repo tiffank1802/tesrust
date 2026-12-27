@@ -143,7 +143,7 @@ impl SubsystemInterface {
         conns: &[Connection],
         get: impl Fn(&Connection) -> f64,
     ) -> f64 {
-        let mut max_abs = 0.0;
+        let mut max_abs: f64 = 0.0;
         for (i, o) in pairs {
             let r = get(&conns[i.0]) - get(&conns[o.0]);
             max_abs = max_abs.max(r.abs());

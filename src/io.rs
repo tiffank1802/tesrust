@@ -20,7 +20,7 @@ use crate::components::{
     Source, Splitter, SteamTurbine, SubsystemInterface, Turbine, TurboCompressor, WaterElectrolyzer,
 };
 use crate::connections::{Connection, ConnectionBase, ConnId};
-use crate::solver::network::Network;
+use crate::solver::Network;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -102,7 +102,7 @@ impl Json {
                     }
                     out.push('\n');
                 }
-                let _ = write!(out, "{pad}}");
+                let _ = write!(out, "{pad}}}");
             }
         }
     }
@@ -647,19 +647,19 @@ pub fn network_schema() -> Json {
     props.insert("meta".to_string(), Json::Obj(BTreeMap::from([(
         "type".to_string(),
         Json::Str("object".to_string()),
-    )]));
+    )])));
     props.insert("Network".to_string(), Json::Obj(BTreeMap::from([(
         "type".to_string(),
         Json::Str("object".to_string()),
-    )]));
+    )])));
     props.insert("Connection".to_string(), Json::Obj(BTreeMap::from([(
         "type".to_string(),
         Json::Str("object".to_string()),
-    )]));
+    )])));
     props.insert("Component".to_string(), Json::Obj(BTreeMap::from([(
         "type".to_string(),
         Json::Str("object".to_string()),
-    )]));
+    )])));
     obj.insert("properties".to_string(), Json::Obj(props));
     Json::Obj(obj)
 }
