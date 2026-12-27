@@ -81,6 +81,7 @@ pub trait FluidBackend: Send + Sync {
     /// Humid-air property lookup via `HAPropsSI` (three input pairs).
     /// Default implementation is unavailable (returns an error); the
     /// CoolProp backend overrides it.
+    #[allow(clippy::too_many_arguments)]
     fn ha_props_si(
         &self,
         _output: &str,

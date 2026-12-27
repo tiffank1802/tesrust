@@ -73,19 +73,45 @@ pub struct FuelStructure {
 /// element counts. Mirrors `tespy.tools.fluid_properties.helpers.fluid_structure`.
 pub fn parse_formula(formula: &str) -> FuelStructure {
     let mut s = FuelStructure::default();
-    // The formula is a sequence of `{Element}_{count}` tokens, e.g. `{C}_{1}{H}_{4}`.
-    // Split on `{`, then each token is `Element}_{count}` (a trailing `}` may close
-    // the final token).
-    for token in formula.split('{').filter(|t| !t.is_empty()) {
-        let mut parts = token.splitn(2, "}_{");
-        let el = parts.next().unwrap_or("");
-        let count_str = parts.next().unwrap_or("").trim_end_matches('}');
-        let count: f64 = count_str.parse().unwrap_or(0.0);
-        match el {
-            "C" => s.c += count,
-            "H" => s.h += count,
-            "O" => s.o += count,
-            _ => {}
+    let chars: Vec<char> = formula.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        // Skip any leading `{` separators.
+        if chars[i] == '{' {
+            i += 1;
+            continue;
+        }
+        // An element name starts with an uppercase letter.
+        if chars[i].is_uppercase() {
+            let start = i;
+            i += 1;
+            while i < chars.len() && chars[i].is_lowercase() {
+                i += 1;
+            }
+            let el: String = chars[start..i].iter().collect();
+            // Expect `_{<count>}`, optionally preceded by a `}` (e.g. `C}_{1}`).
+            if i < chars.len() && chars[i] == '}' {
+                i += 1;
+            }
+            if i + 1 < chars.len() && chars[i] == '_' && chars[i + 1] == '{' {
+                i += 2;
+                let cstart = i;
+                while i < chars.len() && chars[i].is_ascii_digit() {
+                    i += 1;
+                }
+                let count: f64 = chars[cstart..i].iter().collect::<String>().parse().unwrap_or(0.0);
+                if i < chars.len() && chars[i] == '}' {
+                    i += 1;
+                }
+                match el.as_str() {
+                    "C" => s.c += count,
+                    "H" => s.h += count,
+                    "O" => s.o += count,
+                    _ => {}
+                }
+            }
+        } else {
+            i += 1;
         }
     }
     s
@@ -224,7 +250,7 @@ impl CombustionChamber {
     fn ref_enthalpy(conns: &[Connection], id: ConnId, backend: &dyn FluidBackend) -> Option<f64> {
         let c = &conns[id.0];
         let fluids: Vec<&str> = c.base().fluid.fluids.iter().map(|s| s.as_str()).collect();
-        let fracs: Vec<f64> = c.base().fluid.mass_fractions.iter().copied().collect();
+        let fracs: Vec<f64> = c.base().fluid.mass_fractions.to_vec();
         backend
             .h_mix_pt(&fluids, &fracs, 1e5, 298.15, MixingRule::FORCED_GAS)
             .ok()

@@ -473,7 +473,7 @@ pub fn network_from_dict(data: &Json) -> Result<Network, String> {
     let mut comp_specs: Vec<ComponentSpec> = Vec::new();
     let mut by_label: std::collections::HashMap<String, ComponentSpec> = std::collections::HashMap::new();
     if let Json::Obj(map) = comps_json {
-        for (_, entry) in map {
+        for entry in map.values() {
             if let Json::Obj(entry) = entry {
                 let label = entry.get("label").and_then(|l| l.as_str()).unwrap_or("comp").to_string();
                 let class = entry.get("class").and_then(|c| c.as_str()).ok_or("missing class")?.to_string();
@@ -488,7 +488,7 @@ pub fn network_from_dict(data: &Json) -> Result<Network, String> {
         .and_then(|o| o.as_arr())
     {
         for label in order {
-            if let Some(Some(spec)) = label.as_str().and_then(|l| by_label.remove(l)) {
+            if let Some(spec) = label.as_str().and_then(|l| by_label.remove(l)) {
                 comp_specs.push(spec);
             }
         }
@@ -510,7 +510,7 @@ pub fn network_from_dict(data: &Json) -> Result<Network, String> {
 
     // Add connections.
     if let Json::Obj(map) = conns_json {
-        for (_, entry) in map {
+        for entry in map.values() {
             if let Json::Obj(entry) = entry {
                 let label = entry.get("label").and_then(|l| l.as_str()).unwrap_or("conn").to_string();
                 let src_comp = entry.get("source_comp").and_then(|c| c.as_f64()).unwrap_or(0.0) as usize;
@@ -767,7 +767,7 @@ pub fn save_csv(network: &Network, backend: &dyn crate::fluid::FluidBackend) -> 
     for c in &network.connections {
         let b = c.base();
         let t = c.temperature(backend).unwrap_or(f64::NAN);
-        let _ = write!(out, "{},{},{},{},{}\n", b.label, b.m, b.p, b.h, t);
+        let _ = writeln!(out, "{},{},{},{},{}", b.label, b.m, b.p, b.h, t);
     }
     out
 }
