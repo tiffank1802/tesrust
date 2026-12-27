@@ -66,7 +66,7 @@ def build_diagram(fluid: str, diagram_type: str, points: list[dict], out_path: P
         x_pad = max((max(xs) - min(xs)) * 1.4, 80.0)
         x_min, x_max = min(xs) - x_pad, max(xs) + x_pad * 0.6
         y_min, y_max = max(min(ys) * 0.35, 0.2), max(ys) * 3.5
-    elif diagram_type == "ts":
+    elif diagram_type == "Ts":
         import CoolProp.CoolProp as CP
         xs = [
             p["s_kj_kgk"]
@@ -124,7 +124,7 @@ def main() -> None:
     parser.add_argument("--fluid", required=True, help="CoolProp fluid name (e.g. R134a, water)")
     parser.add_argument("--out-dir", type=Path, default=Path("book/src/assets"))
     parser.add_argument("--prefix", default="cycle")
-    parser.add_argument("--types", nargs="+", default=["logph", "ts"], choices=["logph", "ts"])
+    parser.add_argument("--types", nargs="+", default=["logph", "Ts"], choices=["logph", "Ts"])
     args = parser.parse_args()
 
     points = load_cycle_points(args.input)
