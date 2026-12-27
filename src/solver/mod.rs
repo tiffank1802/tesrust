@@ -16,11 +16,13 @@
 mod decompose;
 mod newton;
 mod network;
+mod sparse;
 mod structure;
 
 pub use decompose::{Block, BlockDriver, BlockStatus, DulmageMendelsohn};
 pub use newton::newton_solve;
 pub use network::Network;
+pub use sparse::{newton_solve_with_jac, SparseMatrix};
 pub use structure::StructureGraph;
 
 /// The exact differentiation step sizes TESPy uses (DIRECTIVES.md §4).

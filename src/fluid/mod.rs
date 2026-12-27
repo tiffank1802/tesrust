@@ -8,6 +8,8 @@
 //! feature flag.
 
 mod backend;
+mod if97;
+mod incompressible;
 mod mock;
 mod properties;
 
@@ -15,6 +17,8 @@ mod properties;
 mod coolprop;
 
 pub use backend::{FluidBackend, Phase, PropertyBundle};
+pub use if97::IF97Backend;
+pub use incompressible::{IncompressibleBackend, IncompressibleFluidProps};
 pub use mock::MockFluidBackend;
 pub use properties::{MixingRule, MixingRuleRegistry};
 

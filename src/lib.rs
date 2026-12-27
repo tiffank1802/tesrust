@@ -16,6 +16,8 @@ pub mod connections;
 pub mod data;
 pub mod diagrams;
 pub mod error;
+pub mod exergy;
+pub mod fitting;
 pub mod fluid;
 pub mod io;
 pub mod optimization;
