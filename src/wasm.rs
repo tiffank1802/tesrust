@@ -140,7 +140,8 @@ pub extern "C" fn wasm_solve_json(len: usize) -> usize {
         let buf = b.borrow();
         String::from_utf8_lossy(&buf[..len.min(buf.len())]).into_owned()
     });
-    match crate::io::network_from_json(&input) {
+    let parsed = crate::io::Json::parse(&input).and_then(|j| crate::io::network_from_dict(&j));
+    match parsed {
         Ok(mut nw) => {
             let status = nw
                 .solve("design")
