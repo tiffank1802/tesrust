@@ -19,9 +19,19 @@ use crate::error::Result;
 use crate::fluid::{FluidBackend, MockFluidBackend};
 use crate::units::Quantity;
 
+use super::decompose::{BlockDriver, BlockStatus, DulmageMendelsohn};
 use super::newton::newton_solve;
 use super::structure::StructureGraph;
 use super::Status;
+
+/// Snapshot of a converged `"design"` solve, reused to seed `"offdesign"` runs.
+#[derive(Debug, Clone)]
+pub struct DesignState {
+    /// Connection `(m, p, h)` values indexed by `ConnId`.
+    pub connections: Vec<(f64, f64, f64)>,
+    /// Free component variable values.
+    pub comp_vars: Vec<(CompId, crate::components::CompVar, f64)>,
+}
 
 /// The kind of a component port a connection is attached to.
 #[derive(Debug, Clone, Copy)]
@@ -53,6 +63,8 @@ pub struct Network {
     /// Component variables that are solver-determined (not user-fixed),
     /// remembered across repeated `solve()` calls so re-solving stays square.
     free_comp_vars: Vec<(CompId, crate::components::CompVar)>,
+    /// Saved design-point state used to seed `solve("offdesign")`.
+    design_state: Option<DesignState>,
     /// Next connection index to assign.
     next_conn: usize,
     /// Next component index to assign.
@@ -69,6 +81,7 @@ impl Network {
             status: Status::SetupError,
             refs: Vec::new(),
             free_comp_vars: Vec::new(),
+            design_state: None,
             next_conn: 0,
             next_comp: 0,
         }
@@ -198,21 +211,91 @@ impl Network {
         Ok(())
     }
 
-    /// Solve the network.
+    /// Save the current converged network state as the design-point reference
+    /// for subsequent `solve("offdesign")` calls.
+    pub fn save_design_state(&mut self) {
+        let connections = self
+            .connections
+            .iter()
+            .map(|c| {
+                let b = c.base();
+                (b.m, b.p, b.h)
+            })
+            .collect();
+        let comp_vars = self
+            .free_comp_vars
+            .iter()
+            .map(|&(cid, var)| (cid, var, self.components[cid.0].comp_var_value(var)))
+            .collect();
+        self.design_state = Some(DesignState {
+            connections,
+            comp_vars,
+        });
+    }
+
+    /// Return a concise Dulmage–Mendelsohn structural report for the network.
+    pub fn structural_report(&mut self) -> Result<String> {
+        self.check_topology()?;
+        let comp_refs: Vec<&dyn Component> = self.components.iter().map(|c| c.as_ref()).collect();
+        let graph = StructureGraph::build(&comp_refs, &self.connections);
+        let dm = DulmageMendelsohn::decompose(&graph);
+        let mut out = format!(
+            "Structure: {} equations, {} variables, {} DM blocks\n",
+            graph.num_equations(),
+            graph.variables.len(),
+            dm.num_blocks()
+        );
+        for (i, b) in dm.blocks.iter().enumerate() {
+            out.push_str(&format!(
+                "  block {i}: {} eq, {} var ({:?})\n",
+                b.num_equations(),
+                b.num_variables(),
+                b.status
+            ));
+        }
+        Ok(out)
+    }
+
+    /// Solve the network (`"design"` or `"offdesign"`).
     ///
     /// Pipeline:
-    /// 1. Build the [`StructureGraph`] from the components' equations.
-    /// 2. Presolve: apply connection specifications, propagate mass flow through
-    ///    the structural mass-flow equalities, anchor enthalpies from
-    ///    temperature specs, resolve references.
-    /// 3. Assemble the free-variable vector: connection quantities not fixed by
-    ///    a spec, plus component variables not given a value.
-    /// 4. Three-tier starting values: given value → structure-propagated value →
-    ///    physically sensible default.
-    /// 5. Run the Newton solver (with line search / singular rescue).
-    /// 6. Store solved values back and set the status.
-    pub fn solve(&mut self, _mode: &str) -> Result<Status> {
+    /// 1. Wire topology & build the [`StructureGraph`].
+    /// 2. Seed unfixed variables from `design_state` when `mode == "offdesign"`.
+    /// 3. Presolve (fixed-point propagation of `m`, `p`, `h`, specs, `Ref`).
+    /// 4. Check determination (`UnderDetermined` / `OverDetermined`).
+    /// 5. Attempt block-wise Dulmage–Mendelsohn solve via [`BlockDriver`] when
+    ///    the reduced system splits into multiple square blocks; otherwise run
+    ///    scaled Newton with Levenberg–Marquardt rescue.
+    /// 6. Post-process derived properties (`calc_results`) and save design state.
+    pub fn solve(&mut self, mode: &str) -> Result<Status> {
         self.check_topology()?;
+
+        // Seed offdesign runs from the saved design state where not specified.
+        if mode == "offdesign" {
+            if let Some(ds) = self.design_state.clone() {
+                for (i, &(m, p, h)) in ds.connections.iter().enumerate() {
+                    if let Some(conn) = self.connections.get_mut(i) {
+                        let b = conn.base_mut();
+                        if !b.spec.m && m.is_finite() {
+                            b.m = m;
+                        }
+                        if !b.spec.p && p.is_finite() {
+                            b.p = p;
+                        }
+                        if !(b.spec.h || b.spec.t) && h.is_finite() {
+                            b.h = h;
+                        }
+                    }
+                }
+                for (cid, var, val) in ds.comp_vars {
+                    if val.is_finite() {
+                        if let Some(comp) = self.components.get_mut(cid.0) {
+                            comp.set_comp_var(var, val);
+                        }
+                    }
+                }
+            }
+        }
 
         // Build the structure graph to know the equations and connection vars.
         let comp_refs: Vec<&dyn Component> = self.components.iter().map(|c| c.as_ref()).collect();
@@ -308,27 +391,137 @@ impl Network {
             return Ok(self.status);
         }
 
-        let residual_fn = |x: &[f64]| -> Vec<f64> {
-            for (i, v) in free_vars.iter().enumerate() {
-                self.set_free_var(*v, x[i]);
-            }
+        // Attempt block-wise Dulmage–Mendelsohn solve when the reduced
+        // incidence graph splits into multiple independent square blocks.
+        let active_eq_indices: Vec<usize> = active_eqs
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, &a)| a.then_some(idx))
+            .collect();
+        let dm_converged = {
+            let mut reduced_deps: Vec<Vec<usize>> = Vec::with_capacity(n_eq);
             let comp_refs: Vec<&dyn Component> =
                 self.components.iter().map(|c| c.as_ref()).collect();
-            let mut res = Vec::with_capacity(n_eq);
-            for (eq, active) in graph.equations.iter().zip(active_eqs.iter()) {
-                if !*active {
-                    continue;
+            for &eq_idx in &active_eq_indices {
+                let eq = &graph.equations[eq_idx];
+                let deps = comp_refs[eq.comp].dependents(&eq.key);
+                let mut local_vars = Vec::new();
+                for (cid, qty) in deps {
+                    if let Some(pos) = free_vars
+                        .iter()
+                        .position(|fv| *fv == FreeVar::Conn(cid, qty))
+                    {
+                        local_vars.push(pos);
+                    }
                 }
-                let comp = &comp_refs[eq.comp];
-                if let Some(r) = comp.eval_residual(&eq.key, &self.connections, self.backend.as_ref())
-                {
-                    res.push(r);
+                if eq.key == crate::components::EquationKey::EnergyBalance {
+                    for (pos, fv) in free_vars.iter().enumerate() {
+                        if matches!(fv, FreeVar::Comp(cid, _) if cid.0 == eq.comp) {
+                            local_vars.push(pos);
+                        }
+                    }
+                }
+                reduced_deps.push(local_vars);
+            }
+            let mut var_eqs: Vec<Vec<usize>> = vec![Vec::new(); n_var];
+            for (ei, deps) in reduced_deps.iter().enumerate() {
+                for &vi in deps {
+                    var_eqs[vi].push(ei);
                 }
             }
-            res
+            let reduced_vars: Vec<super::structure::VarRef> = free_vars
+                .iter()
+                .map(|fv| match *fv {
+                    FreeVar::Conn(conn, quantity) => super::structure::VarRef { conn, quantity },
+                    FreeVar::Comp(cid, _) => super::structure::VarRef {
+                        conn: ConnId(cid.0),
+                        quantity: Quantity::Power,
+                    },
+                })
+                .collect();
+            let reduced_graph = StructureGraph {
+                equations: active_eq_indices
+                    .iter()
+                    .map(|&i| graph.equations[i])
+                    .collect(),
+                variables: reduced_vars,
+                equation_dependents: reduced_deps,
+                variable_equations: var_eqs,
+            };
+            let dm = DulmageMendelsohn::decompose(&reduced_graph);
+            if dm.num_blocks() > 1 && dm.blocks.iter().all(|b| b.status == BlockStatus::Square) {
+                let mut all_ok = true;
+                for block in &dm.blocks {
+                    let b_vars = block.variables.clone();
+                    let b_eqs = block.equations.clone();
+                    let local_x0: Vec<f64> = b_vars.iter().map(|&vi| x0[vi]).collect();
+                    let (solved_x, ok) =
+                        BlockDriver::solve_block(block, local_x0, |lx| {
+                            for (&vi, &val) in b_vars.iter().zip(lx.iter()) {
+                                self.set_free_var(free_vars[vi], val);
+                            }
+                            let comp_refs: Vec<&dyn Component> =
+                                self.components.iter().map(|c| c.as_ref()).collect();
+                            let mut res = Vec::with_capacity(b_eqs.len());
+                            for &ei in &b_eqs {
+                                let eq = &reduced_graph.equations[ei];
+                                let r = comp_refs[eq.comp]
+                                    .eval_residual(
+                                        &eq.key,
+                                        &self.connections,
+                                        self.backend.as_ref(),
+                                    )
+                                    .unwrap_or(f64::NAN);
+                                res.push(r);
+                            }
+                            res
+                        }, 1e-8, 100);
+                    if !ok {
+                        all_ok = false;
+                        break;
+                    }
+                    for (&vi, &val) in b_vars.iter().zip(solved_x.iter()) {
+                        x0[vi] = val;
+                        self.set_free_var(free_vars[vi], val);
+                    }
+                }
+                all_ok
+            } else {
+                false
+            }
         };
 
-        let outcome = newton_solve(&mut x0, residual_fn, 1e-8, 100);
+        let outcome = if dm_converged {
+            super::newton::NewtonOutcome {
+                converged: true,
+                iterations: 0,
+                residual_norm: 0.0,
+                singular: false,
+            }
+        } else {
+            let residual_fn = |x: &[f64]| -> Vec<f64> {
+                for (i, v) in free_vars.iter().enumerate() {
+                    self.set_free_var(*v, x[i]);
+                }
+                let comp_refs: Vec<&dyn Component> =
+                    self.components.iter().map(|c| c.as_ref()).collect();
+                let mut res = Vec::with_capacity(n_eq);
+                for (eq, active) in graph.equations.iter().zip(active_eqs.iter()) {
+                    if !*active {
+                        continue;
+                    }
+                    let comp = &comp_refs[eq.comp];
+                    if let Some(r) =
+                        comp.eval_residual(&eq.key, &self.connections, self.backend.as_ref())
+                    {
+                        res.push(r);
+                    }
+                }
+                res
+            };
+
+            newton_solve(&mut x0, residual_fn, 1e-8, 100)
+        };
 
         // Store solved values back.
         for (i, v) in free_vars.iter().enumerate() {
@@ -340,6 +533,9 @@ impl Network {
             let backend = self.backend.as_ref();
             for conn in self.connections.iter_mut() {
                 conn.calc_results(backend);
+            }
+            if mode == "design" {
+                self.save_design_state();
             }
         }
 

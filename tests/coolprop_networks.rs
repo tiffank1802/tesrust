@@ -246,3 +246,121 @@ fn coolprop_ejector_models_satisfy_second_law() {
         assert!(pt.second_law_ok);
     }
 }
+
+#[test]
+fn design_to_offdesign_and_structural_report() {
+    let mut nw = Network::new();
+    let src = nw.add_component(Source::new(CompId(0), "src"));
+    let pu = nw.add_component(Pump::new(CompId(1), "pump"));
+    let snk = nw.add_component(Sink::new(CompId(2), "snk"));
+
+    let water = FluidComposition::from_map(&[("water".into(), 1.0)]);
+    let mut inc = Connection::new(ConnectionBase::new(
+        ConnId(0), "inc", (src, "out1".into()), (pu, "in1".into()),
+    ));
+    inc.set_m(1.0);
+    inc.set_p(100_000.0);
+    inc.set_t(293.15);
+    inc.base_mut().fluid = water.clone();
+
+    let mut outg = Connection::new(ConnectionBase::new(
+        ConnId(1), "outg", (pu, "out1".into()), (snk, "in1".into()),
+    ));
+    outg.set_p(500_000.0);
+    outg.base_mut().fluid = water;
+
+    nw.add_connection(inc);
+    nw.add_connection(outg);
+    nw.components[1]
+        .as_any_mut()
+        .downcast_mut::<Pump>()
+        .unwrap()
+        .set_eta_s(0.8);
+
+    assert_eq!(nw.solve("design").unwrap(), Status::Success);
+    let report = nw.structural_report().unwrap();
+    assert!(report.contains("DM blocks"));
+
+    // Offdesign: increase discharge pressure and mass flow
+    nw.connection_mut(ConnId(0)).set_m(1.5);
+    nw.connection_mut(ConnId(1)).set_p(800_000.0);
+    assert_eq!(nw.solve("offdesign").unwrap(), Status::Success);
+    assert!((nw.connection(ConnId(1)).base().m - 1.5).abs() < 1e-6);
+    assert!((nw.connection(ConnId(1)).base().p - 800_000.0).abs() < 1e-6);
+}
+
+#[test]
+fn default_characteristic_curves_load() {
+    use tesrust::characteristics::load_default_char_line;
+    let pump = load_default_char_line("Pump", "eta_s_char").unwrap();
+    let comp = load_default_char_line("Compressor", "eta_s_char").unwrap();
+    let hx = load_default_char_line("HeatExchanger", "kA_char").unwrap();
+    assert!((pump.evaluate(1.0).unwrap() - 1.0).abs() < 1e-12);
+    assert!((comp.evaluate(1.0).unwrap() - 1.0).abs() < 1e-12);
+    assert!((hx.evaluate(1.0).unwrap() - 1.0).abs() < 1e-12);
+}
+
+#[cfg(feature = "coolprop")]
+#[test]
+fn coolprop_two_sided_heat_exchanger_and_merge_residuals() {
+    use tesrust::components::{Component, EquationKey, HeatExchanger, Merge};
+    use tesrust::fluid::{CoolPropBackend, FluidBackend};
+
+    let backend = CoolPropBackend::new();
+    let water = FluidComposition::from_map(&[("water".into(), 1.0)]);
+
+    // Two-sided counterflow HX with CoolProp enthalpies
+    let h_hot_in = backend.h_pt("water", 200_000.0, 363.15).unwrap(); // 90 C
+    let h_hot_out = backend.h_pt("water", 200_000.0, 333.15).unwrap(); // 60 C
+    let q = 1.0 * (h_hot_in - h_hot_out);
+    let h_cold_in = backend.h_pt("water", 200_000.0, 293.15).unwrap(); // 20 C
+    let h_cold_out = h_cold_in + q / 2.0;
+
+    let mk = |id, m, p, h| {
+        let mut c = Connection::new(ConnectionBase::new(
+            ConnId(id), "c", (CompId(0), "out1".into()), (CompId(1), "in1".into()),
+        ));
+        c.set_m(m);
+        c.set_p(p);
+        c.set_h(h);
+        c.base_mut().fluid = water.clone();
+        c
+    };
+
+    let mut hx = HeatExchanger::new(CompId(0), "hx");
+    hx.base.inl = vec![ConnId(0), ConnId(2)];
+    hx.base.outl = vec![ConnId(1), ConnId(3)];
+    let hx_conns = [
+        mk(0, 1.0, 200_000.0, h_hot_in),
+        mk(1, 1.0, 200_000.0, h_hot_out),
+        mk(2, 2.0, 200_000.0, h_cold_in),
+        mk(3, 2.0, 200_000.0, h_cold_out),
+    ];
+    let r_hx = hx
+        .eval_residual(&EquationKey::EnergyBalanceConstraints, &hx_conns, &backend)
+        .unwrap();
+    assert!(r_hx.abs() < 1e-6, "HX residual={r_hx}");
+
+    // Merge with CoolProp states
+    let mut mg = Merge::new(CompId(0), "merge");
+    mg.base.inl = vec![ConnId(0), ConnId(1)];
+    mg.base.outl = vec![ConnId(2)];
+    let h_mix = (1.0 * h_hot_in + 2.0 * h_cold_in) / 3.0;
+    let mg_conns = [
+        mk(0, 1.0, 200_000.0, h_hot_in),
+        mk(1, 2.0, 200_000.0, h_cold_in),
+        mk(2, 3.0, 200_000.0, h_mix),
+    ];
+    assert!(
+        mg.eval_residual(&EquationKey::FluidBalance, &mg_conns, &backend)
+            .unwrap()
+            .abs()
+            < 1e-9
+    );
+    assert!(
+        mg.eval_residual(&EquationKey::EnergyBalanceConstraints, &mg_conns, &backend)
+            .unwrap()
+            .abs()
+            < 1e-6
+    );
+}

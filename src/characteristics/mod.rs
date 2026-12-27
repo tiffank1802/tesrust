@@ -8,9 +8,11 @@
 //! matching TESPy's `tools/characteristics.py` exactly, including the
 //! out-of-range error behaviour.
 
+mod defaults;
 mod line;
 mod map;
 
+pub use defaults::load_default_char_line;
 pub use line::CharLine;
 pub use map::CharMap;
 
