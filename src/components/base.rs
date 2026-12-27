@@ -161,6 +161,20 @@ pub trait Component {
         None
     }
 
+    /// Optional analytic partial derivatives for a (possibly vector-valued)
+    /// equation `key`, returning one [`AnalyticJacobianRow`] per residual entry
+    /// produced by [`Component::eval_residuals`].
+    ///
+    /// Defaults to wrapping [`Component::eval_jacobian_row`] in a 1-element `Vec`.
+    fn eval_jacobian_rows(
+        &self,
+        key: &EquationKey,
+        conns: &[crate::connections::Connection],
+        backend: &dyn crate::fluid::FluidBackend,
+    ) -> Option<Vec<AnalyticJacobianRow>> {
+        self.eval_jacobian_row(key, conns, backend).map(|r| vec![r])
+    }
+
     /// The connection-state dependents of the equation identified by `key`,
     /// as a flat list of `(ConnId, Quantity)` pairs. Used to build the
     /// Jacobian sparsity pattern.

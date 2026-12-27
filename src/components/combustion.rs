@@ -587,6 +587,26 @@ impl Component for CombustionChamber {
         }
         self.eval_residual(key, conns, backend).into_iter().collect()
     }
+    fn eval_jacobian_row(
+        &self,
+        key: &EquationKey,
+        _conns: &[Connection],
+        _backend: &dyn FluidBackend,
+    ) -> Option<super::base::AnalyticJacobianRow> {
+        if *key == EquationKey::MassFlowEquality {
+            let o = *self.base.outl.first()?;
+            let mut partials: Vec<_> = self
+                .base
+                .inl
+                .iter()
+                .map(|&i| (i, Quantity::MassFlow, 1.0))
+                .collect();
+            partials.push((o, Quantity::MassFlow, -1.0));
+            Some((partials, None))
+        } else {
+            None
+        }
+    }
     fn dependents(&self, key: &EquationKey) -> Vec<(ConnId, Quantity)> {
         let mut v = Vec::new();
         for id in self.base.inl.iter().chain(self.base.outl.iter()) {
@@ -708,6 +728,23 @@ impl Component for DiabaticCombustionChamber {
                 Some(conns[o.0].base().p - self.pr * conns[i.0].base().p)
             }
             _ => self.base.eval_residual(key, conns, backend),
+        }
+    }
+    fn eval_jacobian_row(
+        &self,
+        key: &EquationKey,
+        conns: &[Connection],
+        backend: &dyn FluidBackend,
+    ) -> Option<super::base::AnalyticJacobianRow> {
+        if *key == EquationKey::PressureRatio && self.pr.is_finite() {
+            let i = *self.base.base.inl.first()?;
+            let o = *self.base.base.outl.first()?;
+            Some((
+                vec![(i, Quantity::Pressure, -self.pr), (o, Quantity::Pressure, 1.0)],
+                None,
+            ))
+        } else {
+            self.base.eval_jacobian_row(key, conns, backend)
         }
     }
     fn dependents(&self, key: &EquationKey) -> Vec<(ConnId, Quantity)> {
@@ -841,6 +878,44 @@ impl Component for CombustionEngine {
                 Some(self.q2 - conns[i.0].base().m * (conns[o.0].base().h - conns[i.0].base().h))
             }
             _ => self.base.eval_residual(key, conns, backend),
+        }
+    }
+    fn eval_jacobian_row(
+        &self,
+        key: &EquationKey,
+        conns: &[Connection],
+        backend: &dyn FluidBackend,
+    ) -> Option<super::base::AnalyticJacobianRow> {
+        match key {
+            EquationKey::Q1 => {
+                let i = *self.base.base.inl.first()?;
+                let o = *self.base.base.outl.first()?;
+                let ci = conns[i.0].base();
+                let co = conns[o.0].base();
+                Some((
+                    vec![
+                        (i, Quantity::MassFlow, -(co.h - ci.h)),
+                        (i, Quantity::Enthalpy, ci.m),
+                        (o, Quantity::Enthalpy, -ci.m),
+                    ],
+                    None,
+                ))
+            }
+            EquationKey::Q2 => {
+                let i = *self.base.base.inl.get(1)?;
+                let o = *self.base.base.outl.get(1)?;
+                let ci = conns[i.0].base();
+                let co = conns[o.0].base();
+                Some((
+                    vec![
+                        (i, Quantity::MassFlow, -(co.h - ci.h)),
+                        (i, Quantity::Enthalpy, ci.m),
+                        (o, Quantity::Enthalpy, -ci.m),
+                    ],
+                    None,
+                ))
+            }
+            _ => self.base.eval_jacobian_row(key, conns, backend),
         }
     }
     fn dependents(&self, key: &EquationKey) -> Vec<(ConnId, Quantity)> {

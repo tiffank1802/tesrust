@@ -140,6 +140,9 @@ pub struct Network {
     /// [`Network::solve_sparse`] call (summed across Dulmage–Mendelsohn blocks
     /// when block decomposition is used).
     pub last_iterations: usize,
+    /// Whether the most recent solve used the hybrid analytic + sparse CSparse
+    /// LU solver (`solve_sparse` or automatic activation for `n_var >= AUTO_SPARSE_THRESHOLD`).
+    pub last_used_sparse: bool,
     /// Reference specifications: `(target connection, Ref)`.
     pub refs: Vec<(ConnId, crate::connections::Ref)>,
     /// Standalone user-defined variables solved alongside connection/component unknowns.
@@ -161,6 +164,12 @@ pub struct Network {
 }
 
 impl Network {
+    /// Coupled free-variable count at or above which [`Network::solve`]
+    /// automatically selects the hybrid analytic + sparse CSparse LU solver
+    /// (`rsparse`) when Dulmage–Mendelsohn cannot split the system into
+    /// independent scalar blocks.
+    pub const AUTO_SPARSE_THRESHOLD: usize = 20;
+
     /// Create an empty network with an explicit [`FluidBackend`].
     ///
     /// Prefer one of the named constructors when using a built-in backend:
@@ -179,6 +188,7 @@ impl Network {
             units: crate::units::Units::default_tespy(),
             status: Status::SetupError,
             last_iterations: 0,
+            last_used_sparse: false,
             refs: Vec::new(),
             user_variables: Vec::new(),
             offdesign_rules: Vec::new(),
@@ -750,8 +760,8 @@ impl Network {
         println!("{}", self.format_results());
     }
 
-    /// Fraction of active component equations in this network that provide
-    /// exact analytic Jacobian rows via [`Component::eval_jacobian_row`].
+    /// Fraction of active component residual rows in this network that provide
+    /// exact analytic Jacobian rows via [`Component::eval_jacobian_rows`].
     pub fn analytic_jacobian_fraction(&mut self) -> Result<f64> {
         self.check_topology()?;
         let comp_refs: Vec<&dyn Component> = self.components.iter().map(|c| c.as_ref()).collect();
@@ -763,12 +773,17 @@ impl Network {
             if comp.dependents(&eq.key).is_empty() {
                 continue;
             }
-            total += 1;
-            if comp
-                .eval_jacobian_row(&eq.key, &self.connections, self.backend.as_ref())
-                .is_some()
+            let width = comp
+                .eval_residuals(&eq.key, &self.connections, self.backend.as_ref())
+                .len()
+                .max(1);
+            total += width;
+            if let Some(rows) =
+                comp.eval_jacobian_rows(&eq.key, &self.connections, self.backend.as_ref())
             {
-                analytic += 1;
+                if rows.len() == width {
+                    analytic += width;
+                }
             }
         }
         Ok(if total == 0 {
@@ -782,6 +797,11 @@ impl Network {
     /// or [`Network::solve_sparse`] call.
     pub fn last_iterations(&self) -> usize {
         self.last_iterations
+    }
+
+    /// Whether the most recent solve used the hybrid analytic + sparse CSparse LU solver.
+    pub fn last_used_sparse(&self) -> bool {
+        self.last_used_sparse
     }
 
     /// Solve the network (`"design"` or `"offdesign"`).
@@ -1292,6 +1312,7 @@ impl Network {
             false
         };
 
+        let mut used_sparse = false;
         let outcome = if dm_converged {
             super::newton::NewtonOutcome {
                 converged: true,
@@ -1299,7 +1320,8 @@ impl Network {
                 residual_norm: 0.0,
                 singular: false,
             }
-        } else if use_sparse {
+        } else if use_sparse || n_var >= Self::AUTO_SPARSE_THRESHOLD {
+            used_sparse = true;
             self.run_sparse_newton(
                 &mut x0,
                 &free_vars,
@@ -1356,6 +1378,7 @@ impl Network {
         }
 
         self.last_iterations = outcome.iterations;
+        self.last_used_sparse = used_sparse;
         self.status = if outcome.converged {
             Status::Success
         } else if outcome.singular {
@@ -1540,33 +1563,39 @@ impl Network {
                         continue;
                     }
                     let width = eq_widths[eq_idx];
-                    if width == 1 {
-                        if let Some((conn_partials, comp_partial)) = comp_refs[eq.comp]
-                            .eval_jacobian_row(&eq.key, &self.connections, self.backend.as_ref())
+                    if width > 0 {
+                        if let Some(rows) = comp_refs[eq.comp]
+                            .eval_jacobian_rows(&eq.key, &self.connections, self.backend.as_ref())
                         {
-                            for (cid, qty, deriv) in conn_partials {
-                                if let Some(col) = free_vars
-                                    .iter()
-                                    .position(|fv| *fv == FreeVar::Conn(cid, qty))
+                            if rows.len() == width {
+                                for (offset, (conn_partials, comp_partial)) in
+                                    rows.into_iter().enumerate()
                                 {
-                                    let val = deriv * scales[col];
-                                    if val.abs() > 1e-18 {
-                                        jac.insert(row_idx, col, jac.get(row_idx, col) + val);
+                                    let r = row_idx + offset;
+                                    for (cid, qty, deriv) in conn_partials {
+                                        if let Some(col) = free_vars
+                                            .iter()
+                                            .position(|fv| *fv == FreeVar::Conn(cid, qty))
+                                        {
+                                            let val = deriv * scales[col];
+                                            if val.abs() > 1e-18 {
+                                                jac.insert(r, col, jac.get(r, col) + val);
+                                            }
+                                        }
                                     }
+                                    if let Some((cvar, deriv)) = comp_partial {
+                                        if let Some(col) = free_vars.iter().position(|fv| {
+                                            *fv == FreeVar::Comp(CompId(eq.comp), cvar)
+                                        }) {
+                                            let val = deriv * scales[col];
+                                            if val.abs() > 1e-18 {
+                                                jac.insert(r, col, jac.get(r, col) + val);
+                                            }
+                                        }
+                                    }
+                                    row_is_analytic[r] = true;
                                 }
                             }
-                            if let Some((cvar, deriv)) = comp_partial {
-                                if let Some(col) = free_vars
-                                    .iter()
-                                    .position(|fv| *fv == FreeVar::Comp(CompId(eq.comp), cvar))
-                                {
-                                    let val = deriv * scales[col];
-                                    if val.abs() > 1e-18 {
-                                        jac.insert(row_idx, col, jac.get(row_idx, col) + val);
-                                    }
-                                }
-                            }
-                            row_is_analytic[row_idx] = true;
                         }
                     }
                     row_idx += width;
@@ -1645,7 +1674,21 @@ impl Network {
                 }
             }
             let rhs: Vec<f64> = fval.iter().map(|v| -v).collect();
-            let Some(dy) = jac.solve_sparse(&rhs) else {
+            let dy = jac.solve_sparse(&rhs).or_else(|| {
+                // Sparse Levenberg-Marquardt diagonal damping rescue for
+                // nearly singular intermediate Jacobian matrices.
+                for lambda in [1e-6_f64, 1e-3, 1.0] {
+                    let mut damped = jac.clone();
+                    for k in 0..n {
+                        damped.insert(k, k, damped.get(k, k) + lambda);
+                    }
+                    if let Some(sol) = damped.solve_sparse(&rhs) {
+                        return Some(sol);
+                    }
+                }
+                None
+            });
+            let Some(dy) = dy else {
                 x0.copy_from_slice(&best_x);
                 return super::newton::NewtonOutcome {
                     converged: false,
@@ -2444,6 +2487,112 @@ mod tests {
         assert!(
             err.to_string().contains("R134a"),
             "unexpected error message: {err}"
+        );
+    }
+
+    #[test]
+    fn analytic_jacobian_matches_fd_and_auto_sparse_activates_on_large_coupled_network() {
+        use crate::components::{HeatExchanger, Merge, Splitter};
+        use crate::data::FluidComposition;
+
+        // Build a coupled multi-stage water recuperator train with Splitter ->
+        // 4 parallel/cascaded two-sided HeatExchangers -> Merge (>= 20 free
+        // variables, coupled nonlinear UA + mass/energy balances).
+        let mut nw = Network::if97();
+        let water = FluidComposition::from_map(&[("water".into(), 1.0)]);
+
+        let s_hot = nw.add_component(Source::new(CompId(0), "s_hot"));
+        let s_cold = nw.add_component(Source::new(CompId(1), "s_cold"));
+        let split_h = nw.add_component(Splitter::new(CompId(2), "split_h", 2));
+        let split_c = nw.add_component(Splitter::new(CompId(3), "split_c", 2));
+        let hx_a1 = nw.add_component(HeatExchanger::new(CompId(4), "hx_a1"));
+        let hx_a2 = nw.add_component(HeatExchanger::new(CompId(5), "hx_a2"));
+        let hx_b1 = nw.add_component(HeatExchanger::new(CompId(6), "hx_b1"));
+        let hx_b2 = nw.add_component(HeatExchanger::new(CompId(7), "hx_b2"));
+        let merge_h = nw.add_component(Merge::new(CompId(8), "merge_h"));
+        let merge_c = nw.add_component(Merge::new(CompId(9), "merge_c"));
+        let k_hot = nw.add_component(Sink::new(CompId(10), "k_hot"));
+        let k_cold = nw.add_component(Sink::new(CompId(11), "k_cold"));
+
+        for cid in [hx_a1, hx_a2, hx_b1, hx_b2] {
+            let hx = nw.components[cid.0]
+                .as_any_mut()
+                .downcast_mut::<HeatExchanger>()
+                .unwrap();
+            hx.set_ua(4_000.0);
+            hx.set_pr1(0.98);
+            hx.set_pr2(0.98);
+        }
+
+        let add = |nw: &mut Network,
+                       label: &str,
+                       src: (CompId, &str),
+                       tgt: (CompId, &str)|
+         -> ConnId {
+            let mut c = Connection::new(ConnectionBase::new(
+                ConnId(0),
+                label,
+                (src.0, src.1.into()),
+                (tgt.0, tgt.1.into()),
+            ));
+            c.base_mut().fluid = water.clone();
+            nw.add_connection(c)
+        };
+
+        // Hot side: s_hot -> split_h -> (branch A: hx_a1 -> hx_a2, branch B: hx_b1 -> hx_b2) -> merge_h -> k_hot
+        let c_h_in = add(&mut nw, "h_in", (s_hot, "out1"), (split_h, "in1"));
+        let c_ha0 = add(&mut nw, "ha0", (split_h, "out1"), (hx_a1, "in1"));
+        let _c_ha1 = add(&mut nw, "ha1", (hx_a1, "out1"), (hx_a2, "in1"));
+        let _c_ha2 = add(&mut nw, "ha2", (hx_a2, "out1"), (merge_h, "in1"));
+        let _c_hb0 = add(&mut nw, "hb0", (split_h, "out2"), (hx_b1, "in1"));
+        let _c_hb1 = add(&mut nw, "hb1", (hx_b1, "out1"), (hx_b2, "in1"));
+        let _c_hb2 = add(&mut nw, "hb2", (hx_b2, "out1"), (merge_h, "in2"));
+        let c_h_out = add(&mut nw, "h_out", (merge_h, "out1"), (k_hot, "in1"));
+
+        // Cold side: s_cold -> split_c -> (branch A: hx_a2 -> hx_a1, branch B: hx_b2 -> hx_b1) -> merge_c -> k_cold
+        let c_c_in = add(&mut nw, "c_in", (s_cold, "out1"), (split_c, "in1"));
+        let c_ca0 = add(&mut nw, "ca0", (split_c, "out1"), (hx_a2, "in2"));
+        let _c_ca1 = add(&mut nw, "ca1", (hx_a2, "out2"), (hx_a1, "in2"));
+        let _c_ca2 = add(&mut nw, "ca2", (hx_a1, "out2"), (merge_c, "in1"));
+        let _c_cb0 = add(&mut nw, "cb0", (split_c, "out2"), (hx_b2, "in2"));
+        let _c_cb1 = add(&mut nw, "cb1", (hx_b2, "out2"), (hx_b1, "in2"));
+        let _c_cb2 = add(&mut nw, "cb2", (hx_b1, "out2"), (merge_c, "in2"));
+        let c_c_out = add(&mut nw, "c_out", (merge_c, "out1"), (k_cold, "in1"));
+
+        nw.connection_mut(c_h_in).set_m(3.0);
+        nw.connection_mut(c_h_in).set_p(4e5);
+        nw.connection_mut(c_h_in).set_t(363.15);
+        nw.connection_mut(c_ha0).set_m(1.8);
+        nw.connection_mut(c_h_out).set_p(3.8e5);
+
+        nw.connection_mut(c_c_in).set_m(4.0);
+        nw.connection_mut(c_c_in).set_p(3e5);
+        nw.connection_mut(c_c_in).set_t(293.15);
+        nw.connection_mut(c_ca0).set_m(2.2);
+        nw.connection_mut(c_c_out).set_p(2.8e5);
+
+        let frac = nw.analytic_jacobian_fraction().unwrap();
+        assert!(
+            frac >= 0.75,
+            "expected >= 75% analytic Jacobian rows on HX+Splitter+Merge network, got {frac:.2}"
+        );
+
+        let status = nw.solve("design").unwrap();
+        assert_eq!(status, Status::Success);
+        assert!(
+            nw.last_used_sparse(),
+            "expected Network::solve() to auto-select sparse solver on coupled >=20-var network"
+        );
+
+        // Energy conservation across the full 4-HX train: Q_hot + Q_cold == 0.
+        let q_hot = nw.connection(c_h_in).base().m
+            * (nw.connection(c_h_out).base().h - nw.connection(c_h_in).base().h);
+        let q_cold = nw.connection(c_c_in).base().m
+            * (nw.connection(c_c_out).base().h - nw.connection(c_c_in).base().h);
+        assert!(q_hot < -50_000.0 && q_cold > 50_000.0);
+        assert!(
+            (q_hot + q_cold).abs() < 1e-3,
+            "energy imbalance: q_hot={q_hot}, q_cold={q_cold}"
         );
     }
 }

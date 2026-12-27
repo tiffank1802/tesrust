@@ -135,6 +135,71 @@ impl Component for Merge {
         }
         self.eval_residual(key, conns, backend).into_iter().collect()
     }
+    fn eval_jacobian_row(
+        &self,
+        key: &EquationKey,
+        conns: &[Connection],
+        _backend: &dyn FluidBackend,
+    ) -> Option<super::base::AnalyticJacobianRow> {
+        match key {
+            EquationKey::FluidBalance => {
+                // Only provide analytic mass-flow partials for single-fluid
+                // merges (multi-fluid balances may depend on free mass fractions).
+                let all_single_fixed = self
+                    .base
+                    .inl
+                    .iter()
+                    .chain(self.base.outl.iter())
+                    .all(|id| {
+                        let f = &conns[id.0].base().fluid;
+                        f.fluids.len() <= 1
+                            && f.mass_fractions.first().copied().unwrap_or(1.0).is_finite()
+                    });
+                if !all_single_fixed {
+                    return None;
+                }
+                let mut partials = Vec::with_capacity(self.base.inl.len() + self.base.outl.len());
+                for &i in &self.base.inl {
+                    let x = conns[i.0]
+                        .base()
+                        .fluid
+                        .mass_fractions
+                        .first()
+                        .copied()
+                        .unwrap_or(1.0);
+                    partials.push((i, Quantity::MassFlow, x));
+                }
+                for &o in &self.base.outl {
+                    let x = conns[o.0]
+                        .base()
+                        .fluid
+                        .mass_fractions
+                        .first()
+                        .copied()
+                        .unwrap_or(1.0);
+                    partials.push((o, Quantity::MassFlow, -x));
+                }
+                Some((partials, None))
+            }
+            EquationKey::EnergyBalanceConstraints => {
+                let o0 = *self.base.outl.first()?;
+                let h_out = conns[o0.0].base().h;
+                let total_out_m: f64 = self.base.outl.iter().map(|o| conns[o.0].base().m).sum();
+                let mut partials = Vec::new();
+                for &i in &self.base.inl {
+                    let ci = conns[i.0].base();
+                    partials.push((i, Quantity::MassFlow, ci.h));
+                    partials.push((i, Quantity::Enthalpy, ci.m));
+                }
+                for &o in &self.base.outl {
+                    partials.push((o, Quantity::MassFlow, -h_out));
+                }
+                partials.push((o0, Quantity::Enthalpy, -total_out_m));
+                Some((partials, None))
+            }
+            _ => None,
+        }
+    }
     fn dependents(&self, key: &EquationKey) -> Vec<(ConnId, Quantity)> {
         let inls = self.base.inl.clone();
         let outls = self.base.outl.clone();
@@ -253,6 +318,58 @@ impl Component for Splitter {
                 outls.iter().map(|o| conns[o.0].base().p - p_in).collect()
             }
             _ => self.eval_residual(key, conns, backend).into_iter().collect(),
+        }
+    }
+    fn eval_jacobian_row(
+        &self,
+        key: &EquationKey,
+        _conns: &[Connection],
+        _backend: &dyn FluidBackend,
+    ) -> Option<super::base::AnalyticJacobianRow> {
+        if *key == EquationKey::MassFlowEquality {
+            let i = *self.base.inl.first()?;
+            let mut partials = vec![(i, Quantity::MassFlow, 1.0)];
+            for &o in &self.base.outl {
+                partials.push((o, Quantity::MassFlow, -1.0));
+            }
+            Some((partials, None))
+        } else {
+            None
+        }
+    }
+    fn eval_jacobian_rows(
+        &self,
+        key: &EquationKey,
+        conns: &[Connection],
+        backend: &dyn FluidBackend,
+    ) -> Option<Vec<super::base::AnalyticJacobianRow>> {
+        let i = *self.base.inl.first()?;
+        match key {
+            EquationKey::EnergyBalance => Some(
+                self.base
+                    .outl
+                    .iter()
+                    .map(|&o| {
+                        (
+                            vec![(i, Quantity::Enthalpy, 1.0), (o, Quantity::Enthalpy, -1.0)],
+                            None,
+                        )
+                    })
+                    .collect(),
+            ),
+            EquationKey::PressureEquality => Some(
+                self.base
+                    .outl
+                    .iter()
+                    .map(|&o| {
+                        (
+                            vec![(i, Quantity::Pressure, -1.0), (o, Quantity::Pressure, 1.0)],
+                            None,
+                        )
+                    })
+                    .collect(),
+            ),
+            _ => self.eval_jacobian_row(key, conns, backend).map(|r| vec![r]),
         }
     }
     fn dependents(&self, key: &EquationKey) -> Vec<(ConnId, Quantity)> {
@@ -378,6 +495,58 @@ impl Component for Separator {
                 outls.iter().map(|o| conns[o.0].base().p - p_in).collect()
             }
             _ => self.eval_residual(key, conns, backend).into_iter().collect(),
+        }
+    }
+    fn eval_jacobian_row(
+        &self,
+        key: &EquationKey,
+        _conns: &[Connection],
+        _backend: &dyn FluidBackend,
+    ) -> Option<super::base::AnalyticJacobianRow> {
+        if *key == EquationKey::MassFlowEquality {
+            let i = *self.base.inl.first()?;
+            let mut partials = vec![(i, Quantity::MassFlow, 1.0)];
+            for &o in &self.base.outl {
+                partials.push((o, Quantity::MassFlow, -1.0));
+            }
+            Some((partials, None))
+        } else {
+            None
+        }
+    }
+    fn eval_jacobian_rows(
+        &self,
+        key: &EquationKey,
+        conns: &[Connection],
+        backend: &dyn FluidBackend,
+    ) -> Option<Vec<super::base::AnalyticJacobianRow>> {
+        let i = *self.base.inl.first()?;
+        match key {
+            EquationKey::EnergyBalance => Some(
+                self.base
+                    .outl
+                    .iter()
+                    .map(|&o| {
+                        (
+                            vec![(i, Quantity::Enthalpy, 1.0), (o, Quantity::Enthalpy, -1.0)],
+                            None,
+                        )
+                    })
+                    .collect(),
+            ),
+            EquationKey::PressureEquality => Some(
+                self.base
+                    .outl
+                    .iter()
+                    .map(|&o| {
+                        (
+                            vec![(i, Quantity::Pressure, -1.0), (o, Quantity::Pressure, 1.0)],
+                            None,
+                        )
+                    })
+                    .collect(),
+            ),
+            _ => self.eval_jacobian_row(key, conns, backend).map(|r| vec![r]),
         }
     }
     fn dependents(&self, key: &EquationKey) -> Vec<(ConnId, Quantity)> {

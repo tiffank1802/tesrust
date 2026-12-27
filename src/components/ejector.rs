@@ -432,6 +432,45 @@ impl Component for Ejector {
         }
     }
 
+    fn eval_jacobian_row(
+        &self,
+        key: &EquationKey,
+        conns: &[Connection],
+        _backend: &dyn FluidBackend,
+    ) -> Option<super::base::AnalyticJacobianRow> {
+        if self.base.inl.len() < 2 || self.base.outl.is_empty() {
+            return None;
+        }
+        let i1 = self.base.inl[0];
+        let i2 = self.base.inl[1];
+        let o1 = self.base.outl[0];
+        let c1 = conns[i1.0].base();
+        let c2 = conns[i2.0].base();
+        let co = conns[o1.0].base();
+        match key {
+            EquationKey::MassFlowEquality => Some((
+                vec![
+                    (i1, Quantity::MassFlow, -1.0),
+                    (i2, Quantity::MassFlow, -1.0),
+                    (o1, Quantity::MassFlow, 1.0),
+                ],
+                None,
+            )),
+            EquationKey::EnergyBalance => Some((
+                vec![
+                    (i1, Quantity::MassFlow, -c1.h),
+                    (i1, Quantity::Enthalpy, -c1.m),
+                    (i2, Quantity::MassFlow, -c2.h),
+                    (i2, Quantity::Enthalpy, -c2.m),
+                    (o1, Quantity::MassFlow, co.h),
+                    (o1, Quantity::Enthalpy, co.m),
+                ],
+                None,
+            )),
+            _ => None,
+        }
+    }
+
     fn dependents(&self, key: &EquationKey) -> Vec<(ConnId, Quantity)> {
         if self.base.inl.len() < 2 || self.base.outl.is_empty() {
             return Vec::new();

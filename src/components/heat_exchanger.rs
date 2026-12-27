@@ -392,6 +392,83 @@ impl Component for HeatExchanger {
         self.eval_residual(key, conns, backend).into_iter().collect()
     }
 
+    fn eval_jacobian_row(
+        &self,
+        key: &EquationKey,
+        conns: &[Connection],
+        _backend: &dyn FluidBackend,
+    ) -> Option<super::base::AnalyticJacobianRow> {
+        let i1 = *self.base.inl.first()?;
+        let i2 = *self.base.inl.get(1)?;
+        let o1 = *self.base.outl.first()?;
+        let o2 = *self.base.outl.get(1)?;
+        let c_i1 = conns[i1.0].base();
+        let c_i2 = conns[i2.0].base();
+        let c_o1 = conns[o1.0].base();
+        let c_o2 = conns[o2.0].base();
+        match key {
+            EquationKey::EnergyBalance => Some((
+                vec![
+                    (i1, Quantity::MassFlow, -(c_o1.h - c_i1.h)),
+                    (i1, Quantity::Enthalpy, c_i1.m),
+                    (o1, Quantity::Enthalpy, -c_i1.m),
+                ],
+                Some((CompVar::Heat, 1.0)),
+            )),
+            EquationKey::EnergyBalanceConstraints => Some((
+                vec![
+                    (i1, Quantity::MassFlow, c_o1.h - c_i1.h),
+                    (i1, Quantity::Enthalpy, -c_i1.m),
+                    (o1, Quantity::Enthalpy, c_i1.m),
+                    (i2, Quantity::MassFlow, c_o2.h - c_i2.h),
+                    (i2, Quantity::Enthalpy, -c_i2.m),
+                    (o2, Quantity::Enthalpy, c_i2.m),
+                ],
+                None,
+            )),
+            _ => None,
+        }
+    }
+
+    fn eval_jacobian_rows(
+        &self,
+        key: &EquationKey,
+        conns: &[Connection],
+        backend: &dyn FluidBackend,
+    ) -> Option<Vec<super::base::AnalyticJacobianRow>> {
+        let i1 = *self.base.inl.first()?;
+        let i2 = *self.base.inl.get(1)?;
+        let o1 = *self.base.outl.first()?;
+        let o2 = *self.base.outl.get(1)?;
+        match key {
+            EquationKey::MassFlowEquality => Some(vec![
+                (vec![(i1, Quantity::MassFlow, 1.0), (o1, Quantity::MassFlow, -1.0)], None),
+                (vec![(i2, Quantity::MassFlow, 1.0), (o2, Quantity::MassFlow, -1.0)], None),
+            ]),
+            EquationKey::PressureRatio => {
+                let mut rows = Vec::new();
+                if let Some(pr1) = self.pr1 {
+                    rows.push((
+                        vec![(i1, Quantity::Pressure, -pr1), (o1, Quantity::Pressure, 1.0)],
+                        None,
+                    ));
+                }
+                if let Some(pr2) = self.pr2 {
+                    rows.push((
+                        vec![(i2, Quantity::Pressure, -pr2), (o2, Quantity::Pressure, 1.0)],
+                        None,
+                    ));
+                }
+                if rows.is_empty() {
+                    None
+                } else {
+                    Some(rows)
+                }
+            }
+            _ => self.eval_jacobian_row(key, conns, backend).map(|r| vec![r]),
+        }
+    }
+
     fn dependents(
         &self,
         key: &EquationKey,
@@ -590,6 +667,30 @@ impl Component for Condenser {
             self.base.eval_residuals(key, conns, backend)
         }
     }
+    fn eval_jacobian_row(
+        &self,
+        key: &EquationKey,
+        conns: &[Connection],
+        backend: &dyn FluidBackend,
+    ) -> Option<super::base::AnalyticJacobianRow> {
+        if *key == EquationKey::Subcooling {
+            None
+        } else {
+            self.base.eval_jacobian_row(key, conns, backend)
+        }
+    }
+    fn eval_jacobian_rows(
+        &self,
+        key: &EquationKey,
+        conns: &[Connection],
+        backend: &dyn FluidBackend,
+    ) -> Option<Vec<super::base::AnalyticJacobianRow>> {
+        if *key == EquationKey::Subcooling {
+            None
+        } else {
+            self.base.eval_jacobian_rows(key, conns, backend)
+        }
+    }
     fn dependents(&self, key: &EquationKey) -> Vec<(crate::connections::ConnId, Quantity)> {
         if *key == EquationKey::Subcooling {
             let mut v = Vec::new();
@@ -678,6 +779,30 @@ impl Component for Desuperheater {
             self.eval_residual(key, conns, backend).into_iter().collect()
         } else {
             self.base.eval_residuals(key, conns, backend)
+        }
+    }
+    fn eval_jacobian_row(
+        &self,
+        key: &EquationKey,
+        conns: &[Connection],
+        backend: &dyn FluidBackend,
+    ) -> Option<super::base::AnalyticJacobianRow> {
+        if *key == EquationKey::SaturatedGas {
+            None
+        } else {
+            self.base.eval_jacobian_row(key, conns, backend)
+        }
+    }
+    fn eval_jacobian_rows(
+        &self,
+        key: &EquationKey,
+        conns: &[Connection],
+        backend: &dyn FluidBackend,
+    ) -> Option<Vec<super::base::AnalyticJacobianRow>> {
+        if *key == EquationKey::SaturatedGas {
+            None
+        } else {
+            self.base.eval_jacobian_rows(key, conns, backend)
         }
     }
     fn dependents(&self, key: &EquationKey) -> Vec<(crate::connections::ConnId, Quantity)> {
@@ -793,6 +918,30 @@ impl Component for ParallelFlowHeatExchanger {
             self.eval_residual(key, conns, backend).into_iter().collect()
         } else {
             self.base.eval_residuals(key, conns, backend)
+        }
+    }
+    fn eval_jacobian_row(
+        &self,
+        key: &EquationKey,
+        conns: &[Connection],
+        backend: &dyn FluidBackend,
+    ) -> Option<super::base::AnalyticJacobianRow> {
+        if *key == EquationKey::UA {
+            None
+        } else {
+            self.base.eval_jacobian_row(key, conns, backend)
+        }
+    }
+    fn eval_jacobian_rows(
+        &self,
+        key: &EquationKey,
+        conns: &[Connection],
+        backend: &dyn FluidBackend,
+    ) -> Option<Vec<super::base::AnalyticJacobianRow>> {
+        if *key == EquationKey::UA {
+            None
+        } else {
+            self.base.eval_jacobian_rows(key, conns, backend)
         }
     }
     fn dependents(&self, key: &EquationKey) -> Vec<(crate::connections::ConnId, Quantity)> {
