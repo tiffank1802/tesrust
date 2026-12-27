@@ -223,4 +223,63 @@ pub trait FluidBackend: Send + Sync {
         p_out: f64,
         rule: MixingRule,
     ) -> Result<f64>;
+
+    /// Isentropic speed of sound `a = sqrt((dp / drho)_s)` in m/s at `(p, h)`
+    /// via finite difference along the isentrope (Šarevski 2016, eq. 3.9).
+    fn sound_speed_ph(&self, fluid: &str, p: f64, h: f64) -> Result<f64> {
+        let p_min = self.p_min(fluid);
+        let p_max = self.p_max(fluid);
+        if !(p.is_finite() && h.is_finite() && p > 0.0) {
+            return Err(crate::error::TESPyError::Network(format!(
+                "invalid state for sound_speed_ph: p={p}, h={h}"
+            )));
+        }
+        let rule = MixingRule::IDEAL_COND;
+        let dp = (1e-3 * p).max(1.0);
+        let (p_lo, p_hi) = if p - dp > p_min && p + dp < p_max {
+            (p - dp, p + dp)
+        } else if p + dp < p_max {
+            (p, p + dp)
+        } else if p - dp > p_min {
+            (p - dp, p)
+        } else {
+            return Err(crate::error::TESPyError::Network(format!(
+                "pressure p={p} Pa too close to backend bounds [{p_min}, {p_max}] for sound_speed_ph"
+            )));
+        };
+
+        let h_lo = if (p_lo - p).abs() < f64::EPSILON {
+            h
+        } else {
+            self.isentropic(fluid, p, h, p_lo, rule)?
+        };
+        let h_hi = if (p_hi - p).abs() < f64::EPSILON {
+            h
+        } else {
+            self.isentropic(fluid, p, h, p_hi, rule)?
+        };
+        let v_lo = self.t_ph(fluid, p_lo, h_lo)?.v;
+        let v_hi = self.t_ph(fluid, p_hi, h_hi)?.v;
+        if !(v_lo.is_finite() && v_lo > 0.0 && v_hi.is_finite() && v_hi > 0.0) {
+            return Err(crate::error::TESPyError::Network(format!(
+                "invalid specific volume during sound_speed_ph: v_lo={v_lo}, v_hi={v_hi}"
+            )));
+        }
+        let rho_lo = 1.0 / v_lo;
+        let rho_hi = 1.0 / v_hi;
+        let dp_eff = p_hi - p_lo;
+        let drho = rho_hi - rho_lo;
+        if !(dp_eff > 0.0 && drho > 0.0) {
+            return Err(crate::error::TESPyError::Network(format!(
+                "non-positive compressibility during sound_speed_ph: dp={dp_eff}, drho={drho}"
+            )));
+        }
+        let a = (dp_eff / drho).sqrt();
+        if !a.is_finite() {
+            return Err(crate::error::TESPyError::Network(
+                "non-finite sound speed computed in sound_speed_ph".into(),
+            ));
+        }
+        Ok(a)
+    }
 }

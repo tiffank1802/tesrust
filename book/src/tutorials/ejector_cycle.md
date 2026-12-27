@@ -65,3 +65,29 @@ fn main() {
 - Les 3 modèles donnent exactement la même enthalpie de sortie \\(h_{\text{out}} = 2816.07\text{ kJ/kg}\\) (bilan d'énergie adiabatique identique).
 - **HEM 1D** (`1.504 bar`) et **Keenan/Huang 1D** (`1.438 bar`) sont très proches car ils modélisent tous deux le mélange à pression constante \\(p_s\\) avec pertes cinétiques explicites (Keenan/Huang pénalisant en plus le choc normal).
 - **Elbel 0D** (`1.846 bar` pour \\(\eta = 0.25\\)) dépend directement du rendement global \\(\eta\\) calibré expérimentalement.
+
+---
+
+## 3. Mode prédictif par géométrie (R718, `IF97Backend`)
+
+Avec `EjectorGeometry` et `MixingConfig`, l'éjecteur prédit \\(w\\), \\(p_{\text{crit}}\\) et le régime (`Critical`, `Subcritical`, `Breakdown`) sans imposer `w` par les connexions :
+
+```rust,noplayground
+use tesrust::components::{CompId, Ejector, EjectorGeometry, MixingConfig};
+use tesrust::fluid::IF97Backend;
+
+let backend = IF97Backend::new();
+let p_m = IF97Backend::psat_t(120.0 + 273.15).unwrap();
+let h_m = IF97Backend::h_vap_sat(p_m).unwrap();
+let p_s = IF97Backend::psat_t(5.0 + 273.15).unwrap();
+let h_s = IF97Backend::h_vap_sat(p_s).unwrap();
+
+let ej = Ejector::hem(CompId(0), "ej_r718", 0.9, 0.95, 0.75)
+    .with_mixing(MixingConfig::new(0.95, 1.0))
+    .with_geometry(EjectorGeometry::new(1e-4, 1.5e-2));
+
+let pt = ej.predict_point(&backend, "water", p_m, h_m, p_s, h_s, 4_000.0).unwrap();
+println!("regime={:?}, w={:.4}, p_crit={:?}, s_gen={:?}", pt.regime, pt.w, pt.p_crit, pt.s_gen_per_kg_motive);
+```
+
+> **Note de validation :** aucune donnée expérimentale R718 dans l'enveloppe datacenter (évaporation 5–15 °C, condensation 25–45 °C) n'est disponible dans les sources consultées. Les plages de Šarevski (2016) (\\(\psi = 0.92\text{–}0.98\\), \\(\eta_{mc} = 0.95\text{–}0.98\\), \\(\eta_d = 0.60\text{–}0.80\\)) sont des ordres de grandeur à calibrer.

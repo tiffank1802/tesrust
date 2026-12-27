@@ -40,7 +40,9 @@ pub use cycle_closer::CycleCloser;
 pub use displacementmachinery::{
     DisplacementMachine, PolynomialCompressor, PolynomialCompressorWithCooling,
 };
-pub use ejector::{Ejector, EjectorModelKind, EjectorPoint};
+pub use ejector::{
+    Ejector, EjectorGeometry, EjectorModelKind, EjectorPoint, EjectorRegime, MixingConfig,
+};
 pub use energy::{
     EnergyBus, EnergyConverter, Generator, HeatBus, HeatSink, HeatSource, Motor, PowerBus,
     PowerSink, PowerSource,
