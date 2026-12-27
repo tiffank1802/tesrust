@@ -331,8 +331,10 @@ fn render_xy_svg(
     dome: &[(f64, f64)],
     log_y: bool,
 ) -> String {
-    let (w, h) = (640.0f64, 400.0f64);
-    let (pad_l, pad_r, pad_t, pad_b) = (70.0, 30.0, 40.0, 55.0);
+    let (w, h) = (680.0f64, 420.0f64);
+    let (pad_l, pad_r, pad_t, pad_b) = (76.0, 32.0, 44.0, 58.0);
+    let plot_w = w - pad_l - pad_r;
+    let plot_h = h - pad_t - pad_b;
 
     let y_val = |v: f64| if log_y { v.max(1e-6).ln() } else { v };
 
@@ -346,34 +348,71 @@ fn render_xy_svg(
     let mut x_max = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     let mut y_min = ys.iter().copied().fold(f64::INFINITY, f64::min);
     let mut y_max = ys.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    let dx = (x_max - x_min).max(1.0) * 0.15;
-    let dy = (y_max - y_min).max(0.2) * 0.15;
+    let dx = (x_max - x_min).max(20.0) * 0.20;
+    let dy = (y_max - y_min).max(0.4) * 0.22;
     x_min -= dx;
     x_max += dx;
     y_min -= dy;
     y_max += dy;
 
-    let sx = |x: f64| pad_l + (x - x_min) / (x_max - x_min) * (w - pad_l - pad_r);
-    let sy = |y: f64| h - pad_b - (y_val(y) - y_min) / (y_max - y_min) * (h - pad_t - pad_b);
+    let sx = |x: f64| pad_l + (x - x_min) / (x_max - x_min) * plot_w;
+    let sy = |y: f64| h - pad_b - (y_val(y) - y_min) / (y_max - y_min) * plot_h;
+    let sy_raw = |yv: f64| h - pad_b - (yv - y_min) / (y_max - y_min) * plot_h;
 
     let mut out = String::new();
     let _ = writeln!(
         out,
         "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {w} {h}\" font-family=\"system-ui, sans-serif\">"
     );
+    let _ = writeln!(
+        out,
+        "  <defs>\n    <clipPath id=\"plot-clip\"><rect x=\"{pad_l}\" y=\"{pad_t}\" width=\"{plot_w}\" height=\"{plot_h}\" /></clipPath>\n    <marker id=\"cyc-arr\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M0,1 L10,5 L0,9 z\" fill=\"#dc2626\" /></marker>\n  </defs>"
+    );
     let _ = writeln!(out, "  <rect width=\"{w}\" height=\"{h}\" fill=\"#ffffff\" />");
     let _ = writeln!(
         out,
-        "  <text x=\"{}\" y=\"24\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"600\" fill=\"#111827\">{title}</text>",
+        "  <text x=\"{}\" y=\"26\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"700\" fill=\"#0f172a\">{title}</text>",
         w / 2.0
     );
     let _ = writeln!(
         out,
-        "  <rect x=\"{pad_l}\" y=\"{pad_t}\" width=\"{}\" height=\"{}\" fill=\"#f9fafb\" stroke=\"#d1d5db\" />",
-        w - pad_l - pad_r,
-        h - pad_t - pad_b
+        "  <rect x=\"{pad_l}\" y=\"{pad_t}\" width=\"{plot_w}\" height=\"{plot_h}\" fill=\"#f8fafc\" stroke=\"#cbd5e1\" stroke-width=\"1.2\" />"
     );
 
+    // Gridlines + numeric axis ticks (5 x-ticks, 5 y-ticks)
+    let n_ticks = 5usize;
+    for i in 0..=n_ticks {
+        let f = i as f64 / n_ticks as f64;
+        let xv = x_min + f * (x_max - x_min);
+        let px = sx(xv);
+        let _ = writeln!(
+            out,
+            "  <line x1=\"{px:.1}\" y1=\"{pad_t}\" x2=\"{px:.1}\" y2=\"{:.1}\" stroke=\"#e2e8f0\" stroke-dasharray=\"3 3\" />",
+            h - pad_b
+        );
+        let _ = writeln!(
+            out,
+            "  <text x=\"{px:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-size=\"11\" fill=\"#475569\">{xv:.1}</text>",
+            h - pad_b + 16.0
+        );
+
+        let yv = y_min + f * (y_max - y_min);
+        let py = sy_raw(yv);
+        let y_disp = if log_y { yv.exp() } else { yv };
+        let _ = writeln!(
+            out,
+            "  <line x1=\"{pad_l}\" y1=\"{py:.1}\" x2=\"{:.1}\" y2=\"{py:.1}\" stroke=\"#e2e8f0\" stroke-dasharray=\"3 3\" />",
+            w - pad_r
+        );
+        let _ = writeln!(
+            out,
+            "  <text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"end\" font-size=\"11\" fill=\"#475569\">{y_disp:.1}</text>",
+            pad_l - 8.0,
+            py + 4.0
+        );
+    }
+
+    // Saturation dome (two-phase shaded region + x=0 / x=1 boundary)
     if dome.len() >= 2 {
         let mut d = String::new();
         for (i, &(x, y)) in dome.iter().enumerate() {
@@ -382,46 +421,48 @@ fn render_xy_svg(
         }
         let _ = writeln!(
             out,
-            "  <path d=\"{d}\" fill=\"none\" stroke=\"#9ca3af\" stroke-width=\"1.5\" stroke-dasharray=\"4 3\" />"
+            "  <g clip-path=\"url(#plot-clip)\">\n    <path d=\"{d}\" fill=\"#e0f2fe\" fill-opacity=\"0.45\" stroke=\"#0284c7\" stroke-width=\"1.8\" stroke-dasharray=\"5 3\" />\n  </g>"
         );
     }
 
+    // Process path segments with directional arrows (FluProDia style)
     if points.len() >= 2 {
-        let mut d = String::new();
-        for (i, &(_, x, y)) in points.iter().enumerate() {
-            let cmd = if i == 0 { "M" } else { "L" };
-            let _ = write!(d, "{cmd}{:.1},{:.1} ", sx(x), sy(y));
+        for win in points.windows(2) {
+            let (_, x1, y1) = win[0];
+            let (_, x2, y2) = win[1];
+            let _ = writeln!(
+                out,
+                "  <line x1=\"{:.1}\" y1=\"{:.1}\" x2=\"{:.1}\" y2=\"{:.1}\" stroke=\"#dc2626\" stroke-width=\"2.6\" marker-end=\"url(#cyc-arr)\" />",
+                sx(x1), sy(y1), sx(x2), sy(y2)
+            );
         }
-        let _ = writeln!(
-            out,
-            "  <path d=\"{d}\" fill=\"none\" stroke=\"#2563eb\" stroke-width=\"2.5\" />"
-        );
     }
 
+    // State points with crisp labels and value tooltips
     for &(label, x, y) in points {
         let px = sx(x);
         let py = sy(y);
         let _ = writeln!(
             out,
-            "  <circle cx=\"{px:.1}\" cy=\"{py:.1}\" r=\"4.5\" fill=\"#2563eb\" stroke=\"#ffffff\" stroke-width=\"1.5\" />"
+            "  <circle cx=\"{px:.1}\" cy=\"{py:.1}\" r=\"5\" fill=\"#dc2626\" stroke=\"#ffffff\" stroke-width=\"1.8\" />"
         );
         let _ = writeln!(
             out,
-            "  <text x=\"{:.1}\" y=\"{:.1}\" font-size=\"12\" fill=\"#111827\">{label}</text>",
-            px + 7.0,
-            py - 6.0
+            "  <text x=\"{:.1}\" y=\"{:.1}\" font-size=\"11.5\" font-weight=\"600\" fill=\"#0f172a\">{label} ({x:.1}, {y:.1})</text>",
+            px + 8.0,
+            py - 7.0
         );
     }
 
     let _ = writeln!(
         out,
-        "  <text x=\"{}\" y=\"{}\" text-anchor=\"middle\" font-size=\"12\" fill=\"#374151\">{xlabel}</text>",
+        "  <text x=\"{}\" y=\"{}\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"600\" fill=\"#1e293b\">{xlabel}</text>",
         (pad_l + w - pad_r) / 2.0,
         h - 14.0
     );
     let _ = writeln!(
         out,
-        "  <text x=\"18\" y=\"{}\" text-anchor=\"middle\" font-size=\"12\" fill=\"#374151\" transform=\"rotate(-90 18 {})\">{ylabel}</text>",
+        "  <text x=\"18\" y=\"{}\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"600\" fill=\"#1e293b\" transform=\"rotate(-90 18 {})\">{ylabel}</text>",
         (pad_t + h - pad_b) / 2.0,
         (pad_t + h - pad_b) / 2.0
     );

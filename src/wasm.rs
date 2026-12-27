@@ -98,11 +98,70 @@ pub extern "C" fn wasm_run_pump(
     let p_w = nw.components[2].comp_var_value(CompVar::Power);
     let circuit_svg = escape_json(&nw.to_circuit_svg());
     let ph_svg = escape_json(&nw.to_ph_svg());
+    let ts_svg = escape_json(&nw.to_ts_svg());
 
     let json = format!(
-        "{{\"status\":\"{status}\",\"h_in_kj\":{h_in:.4},\"h_out_kj\":{h_out:.4},\"power_w\":{p_w:.3},\"circuit_svg\":\"{circuit_svg}\",\"ph_svg\":\"{ph_svg}\"}}"
+        "{{\"status\":\"{status}\",\"h_in_kj\":{h_in:.4},\"h_out_kj\":{h_out:.4},\"power_w\":{p_w:.3},\"circuit_svg\":\"{circuit_svg}\",\"ph_svg\":\"{ph_svg}\",\"ts_svg\":\"{ts_svg}\"}}"
     );
     store_output(json)
+}
+
+/// Allocate an input buffer in WASM linear memory so JS can write a JSON
+/// network string and pass `(ptr, len)` to [`wasm_solve_json`].
+#[no_mangle]
+pub extern "C" fn wasm_in_ptr(len: usize) -> *mut u8 {
+    IN_BUF.with(|b| {
+        let mut buf = b.borrow_mut();
+        buf.resize(len, 0);
+        buf.as_mut_ptr()
+    })
+}
+
+thread_local! {
+    static IN_BUF: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Parse a `tesrust` network JSON from the input buffer, solve it in WASM, and
+/// return JSON with solved connection states plus P&ID, `log(p)-h`, and `T-s` SVGs.
+#[no_mangle]
+pub extern "C" fn wasm_solve_json(len: usize) -> usize {
+    let input = IN_BUF.with(|b| {
+        let buf = b.borrow();
+        String::from_utf8_lossy(&buf[..len.min(buf.len())]).into_owned()
+    });
+    match crate::io::network_from_json(&input) {
+        Ok(mut nw) => {
+            let status = nw
+                .solve("design")
+                .map(|s| format!("{s:?}"))
+                .unwrap_or_else(|e| format!("Error: {e}"));
+            let mut conns = String::from("[");
+            for (i, c) in nw.connections.iter().enumerate() {
+                if i > 0 {
+                    conns.push(',');
+                }
+                let b = c.base();
+                conns.push_str(&format!(
+                    "{{\"label\":\"{}\",\"m\":{:.4},\"p_bar\":{:.4},\"h_kj\":{:.3}}}",
+                    escape_json(&b.label),
+                    b.m,
+                    b.p / 1e5,
+                    b.h / 1e3
+                ));
+            }
+            conns.push(']');
+            let circuit_svg = escape_json(&nw.to_circuit_svg());
+            let ph_svg = escape_json(&nw.to_ph_svg());
+            let ts_svg = escape_json(&nw.to_ts_svg());
+            store_output(format!(
+                "{{\"ok\":true,\"status\":\"{status}\",\"connections\":{conns},\"circuit_svg\":\"{circuit_svg}\",\"ph_svg\":\"{ph_svg}\",\"ts_svg\":\"{ts_svg}\"}}"
+            ))
+        }
+        Err(e) => store_output(format!(
+            "{{\"ok\":false,\"error\":\"{}\"}}",
+            escape_json(&e.to_string())
+        )),
+    }
 }
 
 /// Evaluate one of the 3 ejector models (`0=HEM`, `1=Elbel0D`, `2=KeenanHuang1D`)
