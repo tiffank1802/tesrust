@@ -1,0 +1,10 @@
+[book]
+title = "tesrust — Guide & Exemples"
+authors = ["tesrust contributors"]
+language = "fr"
+src = "src"
+
+[output.html]
+git-repository-url = "https://github.com/tiffank1802/tesrust"
+default-theme = "navy"
+preferred-dark-theme = "navy"

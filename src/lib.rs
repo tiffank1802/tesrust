@@ -14,6 +14,7 @@ pub mod characteristics;
 pub mod components;
 pub mod connections;
 pub mod data;
+pub mod diagrams;
 pub mod error;
 pub mod fluid;
 pub mod io;
