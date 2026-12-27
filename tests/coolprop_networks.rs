@@ -398,3 +398,119 @@ fn coolprop_two_sided_heat_exchanger_and_merge_residuals() {
             < 1e-6
     );
 }
+
+#[cfg(feature = "coolprop")]
+#[test]
+fn coolprop_rankine_open_chain_solves_end_to_end() {
+    use tesrust::components::{CompVar, Pipe, SimpleHeatExchanger, Turbine};
+    use tesrust::fluid::CoolPropBackend;
+
+    let mut nw = Network::with_backend(Box::new(CoolPropBackend::new()));
+    let src = nw.add_component(Source::new(CompId(0), "src"));
+    let pu = nw.add_component(Pump::new(CompId(1), "pump"));
+    let sg = nw.add_component(SimpleHeatExchanger::new(CompId(2), "boiler"));
+    let pipe = nw.add_component(Pipe::new(CompId(3), "steam_line"));
+    let tb = nw.add_component(Turbine::new(CompId(4), "turbine"));
+    let snk = nw.add_component(Sink::new(CompId(5), "snk"));
+
+    let water = FluidComposition::from_map(&[("water".into(), 1.0)]);
+
+    let mut c0 = Connection::new(ConnectionBase::new(ConnId(0), "c0", (src, "out1".into()), (pu, "in1".into())));
+    c0.set_m(2.0);
+    c0.set_p(100_000.0);
+    c0.set_t(313.15); // 40 C
+    c0.base_mut().fluid = water.clone();
+
+    let mut c1 = Connection::new(ConnectionBase::new(ConnId(1), "c1", (pu, "out1".into()), (sg, "in1".into())));
+    c1.set_p(5_000_000.0); // 50 bar
+    c1.base_mut().fluid = water.clone();
+
+    let mut c2 = Connection::new(ConnectionBase::new(ConnId(2), "c2", (sg, "out1".into()), (pipe, "in1".into())));
+    c2.set_t(773.15); // 500 C
+    c2.base_mut().fluid = water.clone();
+
+    let mut c3 = Connection::new(ConnectionBase::new(ConnId(3), "c3", (pipe, "out1".into()), (tb, "in1".into())));
+    c3.base_mut().fluid = water.clone();
+
+    let mut c4 = Connection::new(ConnectionBase::new(ConnId(4), "c4", (tb, "out1".into()), (snk, "in1".into())));
+    c4.set_p(100_000.0); // 1 bar
+    c4.base_mut().fluid = water;
+
+    for c in [c0, c1, c2, c3, c4] {
+        nw.add_connection(c);
+    }
+
+    nw.components[1].as_any_mut().downcast_mut::<Pump>().unwrap().set_eta_s(0.80);
+    nw.components[2].as_any_mut().downcast_mut::<SimpleHeatExchanger>().unwrap().set_pr(1.0);
+    let p = nw.components[3].as_any_mut().downcast_mut::<Pipe>().unwrap();
+    p.set_pr(0.98);
+    p.set_q(-10_000.0); // 10 kW heat loss in steam line
+    nw.components[4].as_any_mut().downcast_mut::<Turbine>().unwrap().set_eta_s(0.85);
+
+    assert_eq!(nw.solve("design").unwrap(), Status::Success);
+
+    let p_pump = nw.components[1].comp_var_value(CompVar::Power);
+    let q_in = nw.components[2].comp_var_value(CompVar::Heat);
+    let p_turb = nw.components[4].comp_var_value(CompVar::Power);
+    assert!(p_pump > 0.0 && q_in > 0.0 && p_turb < 0.0);
+
+    // Overall first-law check: m * (h4 - h0) == P_pump + Q_in + Q_pipe + P_turb
+    let h0 = nw.connection(ConnId(0)).base().h;
+    let h4 = nw.connection(ConnId(4)).base().h;
+    let balance = 2.0 * (h4 - h0) - (p_pump + q_in - 10_000.0 + p_turb);
+    assert!(balance.abs() < 1e-3, "energy balance residual = {balance}");
+    // Derived properties populated
+    assert!(nw.connection(ConnId(3)).base().t.is_finite());
+    assert!(nw.connection(ConnId(4)).base().s.is_finite());
+}
+
+#[cfg(feature = "coolprop")]
+#[test]
+fn coolprop_compressor_pipe_valve_chain_solves() {
+    use tesrust::components::{Compressor, Pipe, Valve};
+    use tesrust::fluid::CoolPropBackend;
+
+    let mut nw = Network::with_backend(Box::new(CoolPropBackend::new()));
+    let src = nw.add_component(Source::new(CompId(0), "src"));
+    let comp = nw.add_component(Compressor::new(CompId(1), "comp"));
+    let pipe = nw.add_component(Pipe::new(CompId(2), "pipe"));
+    let valve = nw.add_component(Valve::new(CompId(3), "valve"));
+    let snk = nw.add_component(Sink::new(CompId(4), "snk"));
+
+    let r134a = FluidComposition::from_map(&[("R134a".into(), 1.0)]);
+
+    let mut c0 = Connection::new(ConnectionBase::new(ConnId(0), "c0", (src, "out1".into()), (comp, "in1".into())));
+    c0.set_m(0.05);
+    c0.set_p(350_000.0);
+    c0.set_t(283.15);
+    c0.base_mut().fluid = r134a.clone();
+
+    let mut c1 = Connection::new(ConnectionBase::new(ConnId(1), "c1", (comp, "out1".into()), (pipe, "in1".into())));
+    c1.set_p(1_200_000.0);
+    c1.base_mut().fluid = r134a.clone();
+
+    let mut c2 = Connection::new(ConnectionBase::new(ConnId(2), "c2", (pipe, "out1".into()), (valve, "in1".into())));
+    c2.base_mut().fluid = r134a.clone();
+
+    let mut c3 = Connection::new(ConnectionBase::new(ConnId(3), "c3", (valve, "out1".into()), (snk, "in1".into())));
+    c3.base_mut().fluid = r134a;
+
+    for c in [c0, c1, c2, c3] {
+        nw.add_connection(c);
+    }
+
+    nw.components[1].as_any_mut().downcast_mut::<Compressor>().unwrap().set_eta_s(0.80);
+    let p = nw.components[2].as_any_mut().downcast_mut::<Pipe>().unwrap();
+    p.set_pr(0.98);
+    p.set_q(-1_500.0); // condenser-like cooling
+    nw.components[3].as_any_mut().downcast_mut::<Valve>().unwrap().set_pr(0.30);
+
+    assert_eq!(nw.solve("design").unwrap(), Status::Success);
+    // Isenthalpic valve check
+    let h2 = nw.connection(ConnId(2)).base().h;
+    let h3 = nw.connection(ConnId(3)).base().h;
+    assert!((h3 - h2).abs() < 1e-6);
+    // Pressure ratios propagated exactly
+    assert!((nw.connection(ConnId(2)).base().p - 1_176_000.0).abs() < 1e-3);
+    assert!((nw.connection(ConnId(3)).base().p - 352_800.0).abs() < 1e-3);
+}
