@@ -150,6 +150,14 @@ impl Json {
             _ => None,
         }
     }
+
+    /// Get a field as an array slice.
+    pub fn as_arr(&self) -> Option<&[Json]> {
+        match self {
+            Json::Arr(items) => Some(items),
+            _ => None,
+        }
+    }
 }
 
 fn escape_str(s: &str) -> String {
@@ -386,6 +394,14 @@ pub fn export_network(network: &Network) -> Json {
     let mut nw = BTreeMap::new();
     nw.insert("num_conns".to_string(), Json::Num(network.connections.len() as f64));
     nw.insert("num_comps".to_string(), Json::Num(network.components.len() as f64));
+    // Explicit insertion order of components (labels), so round-trips preserve
+    // the original ordering rather than alphabetical BTreeMap ordering.
+    let order: Vec<Json> = network
+        .components
+        .iter()
+        .map(|c| Json::Str(c.base().label.clone()))
+        .collect();
+    nw.insert("component_order".to_string(), Json::Arr(order));
     obj.insert("Network".to_string(), Json::Obj(nw));
 
     // Connections, keyed by label.
@@ -455,13 +471,34 @@ pub fn network_from_dict(data: &Json) -> Result<Network, String> {
 
     // Build a label → (class, data) map for components.
     let mut comp_specs: Vec<ComponentSpec> = Vec::new();
+    let mut by_label: std::collections::HashMap<String, ComponentSpec> = std::collections::HashMap::new();
     if let Json::Obj(map) = comps_json {
         for (_, entry) in map {
             if let Json::Obj(entry) = entry {
+                let label = entry.get("label").and_then(|l| l.as_str()).unwrap_or("comp").to_string();
                 let class = entry.get("class").and_then(|c| c.as_str()).ok_or("missing class")?.to_string();
-                comp_specs.push((class, Json::Obj(entry.clone())));
+                by_label.insert(label, (class, Json::Obj(entry.clone())));
             }
         }
+    }
+    // Order by the exported component_order if present, else alphabetical.
+    if let Some(order) = data
+        .get("Network")
+        .and_then(|n| n.get("component_order"))
+        .and_then(|o| o.as_arr())
+    {
+        for label in order {
+            if let Some(Some(spec)) = label.as_str().and_then(|l| by_label.remove(l)) {
+                comp_specs.push(spec);
+            }
+        }
+    }
+    // Any remaining components (not in the order list) go last, alphabetically.
+    let mut remaining: Vec<(String, ComponentSpec)> =
+        by_label.into_iter().collect();
+    remaining.sort_by(|a, b| a.0.cmp(&b.0));
+    for (_, spec) in remaining {
+        comp_specs.push(spec);
     }
 
     // Add components (labels are preserved for connection wiring).
@@ -711,7 +748,7 @@ pub fn save_json(network: &Network, json_file_path: Option<&str>) -> Result<Stri
     let export = export_network(network);
     let text = export.to_string_pretty();
     if let Some(path) = json_file_path {
-        std::fs::write(path, text).map_err(|e| format!("write {path}: {e}"))?;
+        std::fs::write(path, &text).map_err(|e| format!("write {path}: {e}"))?;
     }
     Ok(text)
 }

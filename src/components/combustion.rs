@@ -73,21 +73,19 @@ pub struct FuelStructure {
 /// element counts. Mirrors `tespy.tools.fluid_properties.helpers.fluid_structure`.
 pub fn parse_formula(formula: &str) -> FuelStructure {
     let mut s = FuelStructure::default();
-    // The formula is a sequence of `{Element}_{count}` tokens.
-    let tokens: Vec<&str> = formula.split('{').filter(|t| !t.is_empty()).collect();
-    for token in tokens {
-        // token looks like `C}_{1` — split on `}_{`.
-        if let Some(rest) = token.split("}_{").next() {
-            let el = rest;
-            if let Some(count_str) = token.split("}_{").nth(1) {
-                let count: f64 = count_str.parse().unwrap_or(0.0);
-                match el {
-                    "C" => s.c += count,
-                    "H" => s.h += count,
-                    "O" => s.o += count,
-                    _ => {}
-                }
-            }
+    // The formula is a sequence of `{Element}_{count}` tokens, e.g. `{C}_{1}{H}_{4}`.
+    // Split on `{`, then each token is `Element}_{count}` (a trailing `}` may close
+    // the final token).
+    for token in formula.split('{').filter(|t| !t.is_empty()) {
+        let mut parts = token.splitn(2, "}_{");
+        let el = parts.next().unwrap_or("");
+        let count_str = parts.next().unwrap_or("").trim_end_matches('}');
+        let count: f64 = count_str.parse().unwrap_or(0.0);
+        match el {
+            "C" => s.c += count,
+            "H" => s.h += count,
+            "O" => s.o += count,
+            _ => {}
         }
     }
     s

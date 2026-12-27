@@ -738,7 +738,7 @@ fn phase3_displacement_machine_energy_balance_evaluates() {
     let fx = load_fixture("equation_displacement_machine").unwrap();
     let mut dm = DisplacementMachine::new(CompId(0), "dm");
     dm.set_dissipation_ratio(0.05);
-    dm.base.base.params.set(
+    dm.base.params.set(
         "P",
         tesrust::data::SimpleDataContainer::with_value(1000.0, 1000.0, None),
     );

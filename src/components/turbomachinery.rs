@@ -232,7 +232,8 @@ impl Component for TurboCompressor {
                     .params
                     .get("char_map_eta_s")
                     .and_then(|d| d.val_si)
-                    .unwrap_or(self.eta_s);
+                    .filter(|v| v.is_finite())
+                    .unwrap_or_else(|| if self.eta_s.is_finite() { self.eta_s } else { eta_s });
                 Some(eta_s - map_eta)
             }
             EquationKey::CharMapPr => {
@@ -244,7 +245,8 @@ impl Component for TurboCompressor {
                     .params
                     .get("char_map_pr")
                     .and_then(|d| d.val_si)
-                    .unwrap_or(self.pr);
+                    .filter(|v| v.is_finite())
+                    .unwrap_or_else(|| if self.pr.is_finite() { self.pr } else { 1.0 });
                 Some(pr - map_pr)
             }
             EquationKey::MassFlowEquality => {

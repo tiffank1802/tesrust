@@ -40,6 +40,18 @@ extern "C" {
         fluid: *const c_char,
     ) -> f64;
 
+    /// Humid-air property solver: returns `Output` given three inputs
+    /// (`HAPropsSI(Output, N1, P1, N2, P2, N3, P3)`).
+    fn HAPropsSI(
+        output: *const c_char,
+        name1: *const c_char,
+        prop1: f64,
+        name2: *const c_char,
+        prop2: f64,
+        name3: *const c_char,
+        prop3: f64,
+    ) -> f64;
+
     /// Create an AbstractState handle for a (possibly mixed) fluid.
     fn AbstractState_factory(
         backend: *const c_char,

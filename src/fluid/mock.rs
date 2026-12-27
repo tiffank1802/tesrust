@@ -107,6 +107,34 @@ impl MockFluidBackend {
                 p_crit: 4.06e6,
             },
         );
+        // Reaction/combustion fluides used by the Phase-3 component tests.
+        // Ideal-gas constants (not CoolProp-accurate, but internally consistent).
+        for (name, mm, cp) in [
+            ("H2O", 18.015, 1870.0),
+            ("H2", 2.016, 14300.0),
+            ("O2", 32.000, 920.0),
+            ("N2", 28.013, 1040.0),
+            ("CO2", 44.010, 846.0),
+            ("CH4", 16.043, 2220.0),
+        ] {
+            fluids.insert(
+                name.into(),
+                IdealGasData {
+                    molar_mass: mm,
+                    cp,
+                    r: 8314.46261815324 / mm,
+                    t_ref: 293.15,
+                    p_ref: 1e5,
+                    h_ref: 0.0,
+                    t_min: 100.0,
+                    t_max: 2500.0,
+                    p_min: 1e3,
+                    p_max: 1e8,
+                    t_crit: 373.15,
+                    p_crit: 22.064e6,
+                },
+            );
+        }
         MockFluidBackend { fluids }
     }
 
