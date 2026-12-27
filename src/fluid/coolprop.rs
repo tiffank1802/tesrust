@@ -14,12 +14,31 @@
 //!   mixtures, where the composition must be set explicitly and several
 //!   outputs are read in one update call.
 //!
+//! # Thread safety
+//!
+//! [`CoolPropBackend`] is `Send + Sync` and safe to use from parallel
+//! [`crate::sweep::sweep`] workers when linked against **CoolProp `>= 8.x`**
+//! (verified on `v8.1.0`):
+//! - In CoolProp v8+, global fluid/mixture libraries use `std::once_flag`,
+//!   `AbstractStateLibrary` (`handle_manager`) is guarded by `ASLib_mutex`,
+//!   error/warning strings are guarded by `message_mutex`, and `HAPropsSI`
+//!   uses `thread_local` `Water`/`Air` backends and caches.
+//! - Individual C++ `AbstractState` instances are stateful and **not**
+//!   thread-safe; [`CoolPropBackend`] therefore wraps every cached handle in
+//!   its own `Arc<Mutex<c_long>>` and holds the lock across
+//!   `AbstractState_set_mass_fractions` + `AbstractState_update_and_common_out`.
+//! - Older CoolProp releases (`<= 7.x`) had non-thread-safe global caches in
+//!   `HAPropsSI` and fluid library initialization; do not run parallel CoolProp
+//!   sweeps against `libCoolProp` older than `8.0`.
+//!
 //! Mass-specific quantities (enthalpy `J/kg`, entropy `J/(kg·K)`, specific
 //! volume `m³/kg`) are converted from CoolProp's molar-basis outputs using
 //! the fluid's molar mass.
 
+use std::collections::HashMap;
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_int, c_long};
+use std::sync::{Arc, Mutex};
 
 use super::backend::{FluidBackend, Phase, PropertyBundle};
 use super::properties::MixingRule;
@@ -114,43 +133,36 @@ extern "C" {
     /// Resolve an input-pair name (e.g. `"PH"`) to its integer index.
     fn get_input_pair_index(pair: *const c_char) -> c_long;
 
-    /// Read a fluid parameter string (e.g. `"Tmin"`, `"M"`).
+    /// Read a fluid parameter string (e.g. `"formula"`).
     fn get_fluid_param_string(
         fluid: *const c_char,
         param: *const c_char,
         output: *mut c_char,
         n: c_int,
     ) -> c_long;
-
-    /// Humid-air property lookup: `HAPropsSI(Output, N1, P1, N2, P2, N3, P3)`.
-    #[allow(dead_code)]
-    fn ha_props_si(
-        output: *const c_char,
-        n1: *const c_char,
-        p1: f64,
-        n2: *const c_char,
-        p2: f64,
-        n3: *const c_char,
-        p3: f64,
-    ) -> f64;
 }
 
 /// The CoolProp-backed fluid backend.
+///
+/// Safe for concurrent use across threads (e.g. parallel [`crate::sweep::sweep`])
+/// when linked against CoolProp `>= 8.x` (verified on `v8.1.0`). Each cached
+/// `AbstractState` handle is individually protected by a `Mutex` held across
+/// composition updates and state evaluations.
 pub struct CoolPropBackend {
-    /// Cache of AbstractState handles keyed by the fluid string, to avoid
-    /// recreating handles for every property call. Interior mutability lets
-    /// the `&self` trait methods cache lazily (FluidBackend is `Send + Sync`).
-    handles: std::sync::Mutex<std::collections::HashMap<String, c_long>>,
+    /// Cache of per-handle mutex-guarded `AbstractState` handles keyed by fluid
+    /// string, avoiding handle recreation while serializing access to each
+    /// stateful C++ `AbstractState` instance.
+    handles: Mutex<HashMap<String, Arc<Mutex<c_long>>>>,
     /// Cached molar masses (kg/mol) keyed by fluid name.
-    molar_masses: std::sync::Mutex<std::collections::HashMap<String, f64>>,
+    molar_masses: Mutex<HashMap<String, f64>>,
 }
 
 impl CoolPropBackend {
     /// Create a new CoolProp backend.
     pub fn new() -> Self {
         CoolPropBackend {
-            handles: std::sync::Mutex::new(std::collections::HashMap::new()),
-            molar_masses: std::sync::Mutex::new(std::collections::HashMap::new()),
+            handles: Mutex::new(HashMap::new()),
+            molar_masses: Mutex::new(HashMap::new()),
         }
     }
 
@@ -183,10 +195,16 @@ impl CoolPropBackend {
         }
     }
 
-    /// Get (or create) an AbstractState handle for a fluid string (supports
-    /// backend prefixes such as `INCOMP::`, `BICUBIC::`, `TTSE::`, `HEOS::`).
-    fn handle(&self, fluids: &str) -> Result<c_long> {
-        if let Some(&h) = self.handles.lock().unwrap().get(fluids) {
+    /// Get (or create) a mutex-guarded `AbstractState` handle for a fluid string
+    /// (supports backend prefixes such as `INCOMP::`, `BICUBIC::`, `TTSE::`, `HEOS::`).
+    fn handle(&self, fluids: &str) -> Result<Arc<Mutex<c_long>>> {
+        if let Some(h) = self
+            .handles
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(fluids)
+            .cloned()
+        {
             return Ok(h);
         }
         let (backend_name, fluid_body) = Self::split_backend(fluids);
@@ -207,13 +225,27 @@ impl CoolPropBackend {
                 512,
             )
         };
-        if h <= 0 || errcode != 0 {
+        // CoolProp assigns handles starting at 0 (`next_handle = 0`) and
+        // returns `-1` on failure.
+        if h < 0 || errcode != 0 {
             return Err(TESPyError::Network(format!(
                 "CoolProp AbstractState_factory failed for '{fluids}' (errcode {errcode})"
             )));
         }
-        self.handles.lock().unwrap().insert(fluids.to_string(), h);
-        Ok(h)
+        let mut map = self.handles.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(existing) = map.get(fluids).cloned() {
+            // Another thread created the handle concurrently; release our duplicate.
+            drop(map);
+            let mut free_err: c_long = 0;
+            let mut free_msg = [0 as c_char; 512];
+            unsafe {
+                AbstractState_free(h, &mut free_err, free_msg.as_mut_ptr(), 512);
+            }
+            return Ok(existing);
+        }
+        let entry = Arc::new(Mutex::new(h));
+        map.insert(fluids.to_string(), Arc::clone(&entry));
+        Ok(entry)
     }
 
     /// Resolve an input-pair name to its CoolProp index.
@@ -311,7 +343,12 @@ impl CoolPropBackend {
         v2: f64,
     ) -> Result<(f64, f64, f64, f64, f64, f64)> {
         let fluid_str = fluids.join("&");
-        let handle = self.handle(&fluid_str)?;
+        let handle_arc = self.handle(&fluid_str)?;
+        // Hold the per-handle lock across set_mass_fractions + update so
+        // concurrent callers sharing `&CoolPropBackend` never race on the same
+        // stateful C++ AbstractState instance.
+        let handle_guard = handle_arc.lock().unwrap_or_else(|e| e.into_inner());
+        let handle = *handle_guard;
 
         // Set mass fractions for mixtures (single fluid: skip).
         if fluids.len() > 1 {
@@ -365,6 +402,7 @@ impl CoolPropBackend {
                 512,
             );
         }
+        drop(handle_guard);
         if errcode != 0 {
             return Err(TESPyError::Network(format!(
                 "CoolProp update failed for {input_pair} (errcode {errcode})"
@@ -462,14 +500,15 @@ impl Drop for CoolPropBackend {
     fn drop(&mut self) {
         // Free any cached AbstractState handles to avoid leaking CoolProp
         // state objects.
-        let handles: Vec<c_long> = self
+        let handles: Vec<Arc<Mutex<c_long>>> = self
             .handles
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .drain()
             .map(|(_, h)| h)
             .collect();
-        for h in handles {
+        for h_arc in handles {
+            let h = *h_arc.lock().unwrap_or_else(|e| e.into_inner());
             let mut errcode: c_long = 0;
             let mut msg = [0 as c_char; 512];
             unsafe {
@@ -848,5 +887,85 @@ mod tests {
         // Water molar mass ~18.015 g/mol.
         let m = b.molar_mass("water");
         assert!((m - 18.015).abs() < 0.01);
+    }
+
+    #[test]
+    #[cfg(feature = "coolprop")]
+    fn coolprop_handle_zero_and_concurrent_shared_backend_are_thread_safe() {
+        use rayon::prelude::*;
+
+        let shared = CoolPropBackend::new();
+
+        // First AbstractState handle created in this process can be handle `0`;
+        // verify mixture update_common succeeds (would previously fail when h == 0).
+        let ref_mix: Vec<f64> = (0..16)
+            .map(|i| {
+                let x_n2 = 0.2 + 0.04 * i as f64;
+                let x_o2 = 1.0 - x_n2;
+                let p = 1e5 + 5e4 * i as f64;
+                let t = 300.0 + 10.0 * i as f64;
+                shared
+                    .update_common(&["N2", "O2"], &[x_n2, x_o2], "PT", p, t)
+                    .expect("mixture AbstractState handle (including handle 0) must succeed")
+                    .3
+            })
+            .collect();
+
+        let ref_r134a: Vec<f64> = (0..16)
+            .map(|i| shared.h_pt("R134a", 3e5 + 5e4 * i as f64, 310.0 + 2.0 * i as f64).unwrap())
+            .collect();
+
+        let ref_ha: Vec<f64> = (0..16)
+            .map(|i| {
+                shared
+                    .ha_props_si("H", "T", 290.0 + i as f64, "P", 101_325.0, "R", 0.5)
+                    .unwrap()
+            })
+            .collect();
+
+        // Hammer the SAME shared `&CoolPropBackend` from parallel rayon workers
+        // across PropsSI, HAPropsSI, and stateful AbstractState mixtures.
+        let jobs: Vec<usize> = (0..128).collect();
+        let par_out: Vec<(f64, f64, f64)> = jobs
+            .par_iter()
+            .map(|&k| {
+                let i = k % 16;
+                let x_n2 = 0.2 + 0.04 * i as f64;
+                let x_o2 = 1.0 - x_n2;
+                let p = 1e5 + 5e4 * i as f64;
+                let t = 300.0 + 10.0 * i as f64;
+
+                let h_mix = shared
+                    .update_common(&["N2", "O2"], &[x_n2, x_o2], "PT", p, t)
+                    .unwrap()
+                    .3;
+                let h_r134a = shared
+                    .h_pt("R134a", 3e5 + 5e4 * i as f64, 310.0 + 2.0 * i as f64)
+                    .unwrap();
+                let h_ha = shared
+                    .ha_props_si("H", "T", 290.0 + i as f64, "P", 101_325.0, "R", 0.5)
+                    .unwrap();
+                (h_mix, h_r134a, h_ha)
+            })
+            .collect();
+
+        for (k, &(h_mix, h_r134a, h_ha)) in par_out.iter().enumerate() {
+            let i = k % 16;
+            assert!(
+                (h_mix - ref_mix[i]).abs() / ref_mix[i].abs().max(1.0) < 1e-12,
+                "concurrent mixture mismatch at k={k}: got {h_mix}, want {}",
+                ref_mix[i]
+            );
+            assert!(
+                (h_r134a - ref_r134a[i]).abs() / ref_r134a[i].abs().max(1.0) < 1e-12,
+                "concurrent PropsSI mismatch at k={k}: got {h_r134a}, want {}",
+                ref_r134a[i]
+            );
+            assert!(
+                (h_ha - ref_ha[i]).abs() / ref_ha[i].abs().max(1.0) < 1e-12,
+                "concurrent HAPropsSI mismatch at k={k}: got {h_ha}, want {}",
+                ref_ha[i]
+            );
+        }
     }
 }
