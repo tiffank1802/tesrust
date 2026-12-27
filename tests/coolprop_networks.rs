@@ -1,0 +1,248 @@
+//! Integration tests for solver determination checks, port wiring,
+//! post-processing `calc_results`, `Ref` with quantities,
+//! `UserDefinedEquation`, and end-to-end CoolProp networks.
+
+use tesrust::components::{
+    CompId, Pump, Sink, Source, UserDefinedEquation,
+};
+use tesrust::connections::{ConnId, Connection, ConnectionBase, Ref};
+use tesrust::data::FluidComposition;
+use tesrust::solver::{Network, Status};
+use tesrust::units::Quantity;
+
+#[test]
+fn network_reports_under_determined_status() {
+    let mut nw = Network::new();
+    let src = nw.add_component(Source::new(CompId(0), "src"));
+    let pu = nw.add_component(Pump::new(CompId(1), "pump"));
+    let snk = nw.add_component(Sink::new(CompId(2), "snk"));
+
+    let water = FluidComposition::from_map(&[("water".into(), 1.0)]);
+    let mut inc = Connection::new(ConnectionBase::new(
+        ConnId(0),
+        "inc",
+        (src, "out1".into()),
+        (pu, "in1".into()),
+    ));
+    // Missing p and T/h -> under-determined
+    inc.set_m(1.0);
+    inc.base_mut().fluid = water.clone();
+
+    let mut outg = Connection::new(ConnectionBase::new(
+        ConnId(1),
+        "outg",
+        (pu, "out1".into()),
+        (snk, "in1".into()),
+    ));
+    outg.base_mut().fluid = water;
+
+    nw.add_connection(inc);
+    nw.add_connection(outg);
+    nw.components[1]
+        .as_any_mut()
+        .downcast_mut::<Pump>()
+        .unwrap()
+        .set_eta_s(0.8);
+
+    let status = nw.solve("design").unwrap();
+    assert_eq!(status, Status::UnderDetermined);
+}
+
+#[test]
+fn network_reports_over_determined_status() {
+    let mut nw = Network::new();
+    let src = nw.add_component(Source::new(CompId(0), "src"));
+    let pu = nw.add_component(Pump::new(CompId(1), "pump"));
+    let snk = nw.add_component(Sink::new(CompId(2), "snk"));
+
+    let water = FluidComposition::from_map(&[("water".into(), 1.0)]);
+    let mut inc = Connection::new(ConnectionBase::new(
+        ConnId(0),
+        "inc",
+        (src, "out1".into()),
+        (pu, "in1".into()),
+    ));
+    inc.set_m(1.0);
+    inc.set_p(100_000.0);
+    inc.set_t(293.15);
+    inc.base_mut().fluid = water.clone();
+
+    let mut outg = Connection::new(ConnectionBase::new(
+        ConnId(1),
+        "outg",
+        (pu, "out1".into()),
+        (snk, "in1".into()),
+    ));
+    // Both m and p and h fixed -> over-determined
+    outg.set_m(1.0);
+    outg.set_p(500_000.0);
+    outg.set_h(90_000.0);
+    outg.base_mut().fluid = water;
+
+    nw.add_connection(inc);
+    nw.add_connection(outg);
+    nw.components[1]
+        .as_any_mut()
+        .downcast_mut::<Pump>()
+        .unwrap()
+        .set_eta_s(0.8);
+
+    let status = nw.solve("design").unwrap();
+    assert_eq!(status, Status::OverDetermined);
+}
+
+#[test]
+fn network_solve_is_idempotent_and_populates_calc_results() {
+    let mut nw = Network::new();
+    let src = nw.add_component(Source::new(CompId(0), "src"));
+    let pu = nw.add_component(Pump::new(CompId(1), "pump"));
+    let snk = nw.add_component(Sink::new(CompId(2), "snk"));
+
+    let water = FluidComposition::from_map(&[("water".into(), 1.0)]);
+    let mut inc = Connection::new(ConnectionBase::new(
+        ConnId(0),
+        "inc",
+        (src, "out1".into()),
+        (pu, "in1".into()),
+    ));
+    inc.set_m(1.0);
+    inc.set_p(100_000.0);
+    inc.set_t(293.15);
+    inc.base_mut().fluid = water.clone();
+
+    let mut outg = Connection::new(ConnectionBase::new(
+        ConnId(1),
+        "outg",
+        (pu, "out1".into()),
+        (snk, "in1".into()),
+    ));
+    outg.base_mut().fluid = water;
+
+    nw.add_connection(inc);
+    nw.add_connection(outg);
+    // Use Ref with Quantity::Pressure: outg.p = 5 * inc.p
+    nw.add_ref(ConnId(1), Ref::with_quantity(ConnId(0), Quantity::Pressure, 5.0, 0.0));
+    nw.components[1]
+        .as_any_mut()
+        .downcast_mut::<Pump>()
+        .unwrap()
+        .set_eta_s(0.8);
+
+    assert_eq!(nw.solve("design").unwrap(), Status::Success);
+    assert_eq!(nw.solve("design").unwrap(), Status::Success);
+
+    // Port list must not have duplicates after 2 solves.
+    assert_eq!(nw.components[1].base().inl.len(), 1);
+    assert_eq!(nw.components[1].base().outl.len(), 1);
+
+    // Ref resolved pressure and calc_results populated derived properties.
+    let out = nw.connection(ConnId(1)).base();
+    assert!((out.p - 500_000.0).abs() < 1e-6);
+    assert!(out.t.is_finite());
+    assert!(out.s.is_finite());
+    assert!(out.v.is_finite());
+    assert!(out.vol.is_finite());
+}
+
+#[test]
+fn user_defined_equation_solves_inside_network() {
+    let mut nw = Network::new();
+    let src = nw.add_component(Source::new(CompId(0), "src"));
+    let pu = nw.add_component(Pump::new(CompId(1), "pump"));
+    let snk = nw.add_component(Sink::new(CompId(2), "snk"));
+
+    // Custom constraint: p_out - 4 * p_in = 0
+    let ude = UserDefinedEquation::new(
+        CompId(3),
+        "pr_4",
+        "pr_4_eq",
+        vec![ConnId(0), ConnId(1)],
+        vec![(ConnId(0), Quantity::Pressure), (ConnId(1), Quantity::Pressure)],
+        |conns: &[Connection], _| conns[1].base().p - 4.0 * conns[0].base().p,
+    );
+    nw.add_component(ude);
+
+    let water = FluidComposition::from_map(&[("water".into(), 1.0)]);
+    let mut inc = Connection::new(ConnectionBase::new(
+        ConnId(0),
+        "inc",
+        (src, "out1".into()),
+        (pu, "in1".into()),
+    ));
+    inc.set_m(1.0);
+    inc.set_p(100_000.0);
+    inc.set_t(293.15);
+    inc.base_mut().fluid = water.clone();
+
+    let mut outg = Connection::new(ConnectionBase::new(
+        ConnId(1),
+        "outg",
+        (pu, "out1".into()),
+        (snk, "in1".into()),
+    ));
+    outg.base_mut().fluid = water;
+
+    nw.add_connection(inc);
+    nw.add_connection(outg);
+    nw.components[1]
+        .as_any_mut()
+        .downcast_mut::<Pump>()
+        .unwrap()
+        .set_eta_s(0.8);
+
+    assert_eq!(nw.solve("design").unwrap(), Status::Success);
+    let p_out = nw.connection(ConnId(1)).base().p;
+    assert!((p_out - 400_000.0).abs() < 1e-3, "got p_out={p_out}");
+}
+
+#[cfg(feature = "coolprop")]
+#[test]
+fn coolprop_ejector_models_satisfy_second_law() {
+    use tesrust::components::Ejector;
+    use tesrust::fluid::{CoolPropBackend, FluidBackend};
+
+    let backend = CoolPropBackend::new();
+    let p_m = 500_000.0;
+    let p_s = 100_000.0;
+    let h_m = backend.h_pt("water", p_m, 473.15).unwrap();
+    let h_s = backend.h_pt("water", p_s, 393.15).unwrap();
+    let w = 0.4;
+    let fl = FluidComposition::from_map(&[("water".into(), 1.0)]);
+
+    let mut c_m = Connection::new(ConnectionBase::new(
+        ConnId(0), "motive", (CompId(0), "out1".into()), (CompId(2), "in1".into()),
+    ));
+    c_m.set_m(1.0);
+    c_m.set_p(p_m);
+    c_m.set_h(h_m);
+    c_m.base_mut().fluid = fl.clone();
+
+    let mut c_s = Connection::new(ConnectionBase::new(
+        ConnId(1), "suction", (CompId(1), "out1".into()), (CompId(2), "in2".into()),
+    ));
+    c_s.set_m(w);
+    c_s.set_p(p_s);
+    c_s.set_h(h_s);
+    c_s.base_mut().fluid = fl.clone();
+
+    let mut c_o = Connection::new(ConnectionBase::new(
+        ConnId(2), "discharge", (CompId(2), "out1".into()), (CompId(3), "in1".into()),
+    ));
+    c_o.set_m(1.0 + w);
+    c_o.set_p(200_000.0);
+    c_o.set_h((h_m + w * h_s) / (1.0 + w));
+    c_o.base_mut().fluid = fl;
+
+    let conns = [c_m, c_s, c_o];
+    for mut ej in [
+        Ejector::hem(CompId(2), "hem", 0.85, 0.85, 0.85),
+        Ejector::elbel(CompId(2), "elbel", 0.25),
+        Ejector::keenan_huang(CompId(2), "kh", 0.85, 0.85, 0.85, 1.33),
+    ] {
+        ej.base.inl = vec![ConnId(0), ConnId(1)];
+        ej.base.outl = vec![ConnId(2)];
+        let pt = ej.operating_point(&conns, &backend).unwrap();
+        assert!(pt.p_out > p_s && pt.p_out < p_m);
+        assert!(pt.second_law_ok);
+    }
+}

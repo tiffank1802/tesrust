@@ -61,72 +61,147 @@ pub struct DulmageMendelsohn {
 }
 
 impl DulmageMendelsohn {
-    /// Decompose the graph into independent blocks via connected components
-    /// of the bipartite equation–variable incidence graph.
+    /// Decompose the graph into Dulmage–Mendelsohn blocks using
+    /// Hopcroft–Karp maximum bipartite matching followed by Tarjan strongly
+    /// connected components on the directed matching graph.
+    ///
+    /// Blocks are returned in topological solve order: over-determined blocks
+    /// first, then well-determined (square) blocks in Tarjan solve order, then
+    /// under-determined blocks.
     pub fn decompose(graph: &StructureGraph) -> Self {
-        // Build a union-find over equation and variable nodes. Equation i is
-        // node i; variable j is node (num_equations + j).
         let n_eq = graph.equations.len();
         let n_var = graph.variables.len();
-        let n_nodes = n_eq + n_var;
-        let mut parent: Vec<usize> = (0..n_nodes).collect();
 
-        fn find(parent: &mut [usize], x: usize) -> usize {
-            if parent[x] != x {
-                parent[x] = find(parent, parent[x]);
-            }
-            parent[x]
-        }
-        fn union(parent: &mut [usize], a: usize, b: usize) {
-            let ra = find(parent, a);
-            let rb = find(parent, b);
-            if ra != rb {
-                parent[rb] = ra;
-            }
-        }
-
-        for (eq_idx, deps) in graph.equation_dependents.iter().enumerate() {
-            for &var_idx in deps {
-                union(&mut parent, eq_idx, n_eq + var_idx);
-            }
-        }
-
-        // Group nodes by root.
-        let mut roots: std::collections::HashMap<usize, Vec<usize>> =
-            std::collections::HashMap::new();
-        for node in 0..n_nodes {
-            let r = find(&mut parent, node);
-            roots.entry(r).or_default().push(node);
-        }
-
-        // Build blocks, ordering them so that blocks touching fewer "input"
-        // variables come first (a simple heuristic: sort by variable count).
-        let mut blocks: Vec<Block> = roots
-            .into_values()
-            .map(|nodes| {
-                let equations: Vec<usize> = nodes
-                    .iter()
-                    .filter(|&&n| n < n_eq)
-                    .copied()
-                    .collect();
-                let variables: Vec<usize> = nodes
-                    .iter()
-                    .filter(|&&n| n >= n_eq)
-                    .map(|&n| n - n_eq)
-                    .collect();
-                let status = match (equations.len(), variables.len()) {
-                    (e, v) if e == v => BlockStatus::Square,
-                    (e, v) if e > v => BlockStatus::OverDetermined,
-                    _ => BlockStatus::UnderDetermined,
-                };
-                Block {
-                    equations,
-                    variables,
-                    status,
+        // Build deduplicated equation -> variable and variable -> equation adjacency lists.
+        let mut eq_adj: Vec<Vec<usize>> = vec![Vec::new(); n_eq];
+        let mut var_adj: Vec<Vec<usize>> = vec![Vec::new(); n_var];
+        for (eq, deps) in graph.equation_dependents.iter().enumerate() {
+            let mut seen = std::collections::HashSet::new();
+            for &var in deps {
+                if var < n_var && seen.insert(var) {
+                    eq_adj[eq].push(var);
+                    var_adj[var].push(eq);
                 }
-            })
-            .collect();
-        blocks.sort_by_key(|b| b.num_variables());
+            }
+        }
+
+        // 1. Hopcroft–Karp maximum bipartite matching.
+        let (match_eq, match_var) = hopcroft_karp(n_eq, n_var, &eq_adj);
+
+        // 2. Coarse DM partition:
+        //    - Over-determined (O): reachable from unmatched equations via
+        //      alternating paths eq -> var -> match_var[var].
+        let mut in_over_eq = vec![false; n_eq];
+        let mut in_over_var = vec![false; n_var];
+        let mut queue = std::collections::VecDeque::new();
+        for (eq, &m) in match_eq.iter().enumerate() {
+            if m.is_none() {
+                in_over_eq[eq] = true;
+                queue.push_back(eq);
+            }
+        }
+        while let Some(eq) = queue.pop_front() {
+            for &var in &eq_adj[eq] {
+                if !in_over_var[var] {
+                    in_over_var[var] = true;
+                    if let Some(m_eq) = match_var[var] {
+                        if !in_over_eq[m_eq] {
+                            in_over_eq[m_eq] = true;
+                            queue.push_back(m_eq);
+                        }
+                    }
+                }
+            }
+        }
+
+        //    - Under-determined (U): reachable from unmatched variables via
+        //      alternating paths var -> eq -> match_eq[eq].
+        let mut in_under_eq = vec![false; n_eq];
+        let mut in_under_var = vec![false; n_var];
+        queue.clear();
+        for (var, &m) in match_var.iter().enumerate() {
+            if m.is_none() {
+                in_under_var[var] = true;
+                queue.push_back(var);
+            }
+        }
+        while let Some(var) = queue.pop_front() {
+            for &eq in &var_adj[var] {
+                if !in_under_eq[eq] {
+                    in_under_eq[eq] = true;
+                    if let Some(m_var) = match_eq[eq] {
+                        if !in_under_var[m_var] {
+                            in_under_var[m_var] = true;
+                            queue.push_back(m_var);
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut blocks = Vec::new();
+
+        // Emit over-determined blocks grouped by connected components.
+        blocks.extend(connected_component_blocks(
+            &in_over_eq,
+            &in_over_var,
+            &eq_adj,
+            &var_adj,
+        ));
+
+        // 3. Fine DM decomposition on the square matched core (S) via Tarjan SCC.
+        //    Edge eq -> dep_eq means "solving eq requires dep_eq first".
+        //    Tarjan emits SCCs in reverse finishing order, which is forward
+        //    topological solve order for "depends on" edges.
+        let mut sq_eqs = Vec::new();
+        let mut eq_to_sq = vec![None; n_eq];
+        for eq in 0..n_eq {
+            if !in_over_eq[eq] && !in_under_eq[eq] {
+                if let Some(var) = match_eq[eq] {
+                    if !in_over_var[var] && !in_under_var[var] {
+                        eq_to_sq[eq] = Some(sq_eqs.len());
+                        sq_eqs.push(eq);
+                    }
+                }
+            }
+        }
+
+        let mut sq_adj: Vec<Vec<usize>> = vec![Vec::new(); sq_eqs.len()];
+        for (u_sq, &eq) in sq_eqs.iter().enumerate() {
+            let own_var = match_eq[eq];
+            for &var in &eq_adj[eq] {
+                if Some(var) == own_var {
+                    continue;
+                }
+                if let Some(dep_eq) = match_var[var] {
+                    if let Some(v_sq) = eq_to_sq[dep_eq] {
+                        sq_adj[u_sq].push(v_sq);
+                    }
+                }
+            }
+        }
+
+        for scc in tarjan_scc(&sq_adj) {
+            let mut equations: Vec<usize> = scc.iter().map(|&i| sq_eqs[i]).collect();
+            equations.sort_unstable();
+            let mut variables: Vec<usize> =
+                equations.iter().filter_map(|&eq| match_eq[eq]).collect();
+            variables.sort_unstable();
+            let status = block_status(equations.len(), variables.len());
+            blocks.push(Block {
+                equations,
+                variables,
+                status,
+            });
+        }
+
+        // Emit under-determined blocks grouped by connected components.
+        blocks.extend(connected_component_blocks(
+            &in_under_eq,
+            &in_under_var,
+            &eq_adj,
+            &var_adj,
+        ));
 
         DulmageMendelsohn { blocks }
     }
@@ -135,6 +210,231 @@ impl DulmageMendelsohn {
     pub fn num_blocks(&self) -> usize {
         self.blocks.len()
     }
+}
+
+fn block_status(n_eq: usize, n_var: usize) -> BlockStatus {
+    match n_eq.cmp(&n_var) {
+        std::cmp::Ordering::Equal => BlockStatus::Square,
+        std::cmp::Ordering::Greater => BlockStatus::OverDetermined,
+        std::cmp::Ordering::Less => BlockStatus::UnderDetermined,
+    }
+}
+
+/// Hopcroft–Karp maximum cardinality matching on a bipartite graph with
+/// `n_eq` left nodes and `n_var` right nodes.
+fn hopcroft_karp(
+    n_eq: usize,
+    n_var: usize,
+    eq_adj: &[Vec<usize>],
+) -> (Vec<Option<usize>>, Vec<Option<usize>>) {
+    let mut match_eq = vec![None; n_eq];
+    let mut match_var = vec![None; n_var];
+    let mut dist = vec![usize::MAX; n_eq];
+    let mut queue = std::collections::VecDeque::new();
+
+    loop {
+        // BFS to build shortest-path layers from unmatched equations.
+        let mut found_augmenting = false;
+        dist.fill(usize::MAX);
+        queue.clear();
+        for (eq, &m) in match_eq.iter().enumerate() {
+            if m.is_none() {
+                dist[eq] = 0;
+                queue.push_back(eq);
+            }
+        }
+        while let Some(u) = queue.pop_front() {
+            for &v in &eq_adj[u] {
+                match match_var[v] {
+                    None => found_augmenting = true,
+                    Some(next_eq) if dist[next_eq] == usize::MAX => {
+                        dist[next_eq] = dist[u] + 1;
+                        queue.push_back(next_eq);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if !found_augmenting {
+            break;
+        }
+
+        // DFS to find vertex-disjoint shortest augmenting paths.
+        let mut cursor = vec![0usize; n_eq];
+        for start in 0..n_eq {
+            if match_eq[start].is_none() {
+                hk_dfs(
+                    start,
+                    eq_adj,
+                    &mut match_eq,
+                    &mut match_var,
+                    &mut dist,
+                    &mut cursor,
+                );
+            }
+        }
+    }
+
+    (match_eq, match_var)
+}
+
+fn hk_dfs(
+    u: usize,
+    eq_adj: &[Vec<usize>],
+    match_eq: &mut [Option<usize>],
+    match_var: &mut [Option<usize>],
+    dist: &mut [usize],
+    cursor: &mut [usize],
+) -> bool {
+    while cursor[u] < eq_adj[u].len() {
+        let v = eq_adj[u][cursor[u]];
+        cursor[u] += 1;
+        let can_augment = match match_var[v] {
+            None => true,
+            Some(next_eq) => {
+                dist[next_eq] == dist[u] + 1
+                    && hk_dfs(next_eq, eq_adj, match_eq, match_var, dist, cursor)
+            }
+        };
+        if can_augment {
+            match_eq[u] = Some(v);
+            match_var[v] = Some(u);
+            return true;
+        }
+    }
+    dist[u] = usize::MAX;
+    false
+}
+
+/// Tarjan's strongly connected components algorithm.
+///
+/// For a directed graph where edge `u -> v` means "`u` depends on `v`",
+/// SCCs are emitted in topological solve order (`v`'s SCC before `u`'s SCC).
+fn tarjan_scc(adj: &[Vec<usize>]) -> Vec<Vec<usize>> {
+    struct State<'a> {
+        adj: &'a [Vec<usize>],
+        index: usize,
+        indices: Vec<Option<usize>>,
+        lowlink: Vec<usize>,
+        on_stack: Vec<bool>,
+        stack: Vec<usize>,
+        sccs: Vec<Vec<usize>>,
+    }
+
+    impl State<'_> {
+        fn strongconnect(&mut self, v: usize) {
+            self.indices[v] = Some(self.index);
+            self.lowlink[v] = self.index;
+            self.index += 1;
+            self.stack.push(v);
+            self.on_stack[v] = true;
+
+            for &w in &self.adj[v] {
+                if self.indices[w].is_none() {
+                    self.strongconnect(w);
+                    self.lowlink[v] = self.lowlink[v].min(self.lowlink[w]);
+                } else if self.on_stack[w] {
+                    if let Some(idx_w) = self.indices[w] {
+                        self.lowlink[v] = self.lowlink[v].min(idx_w);
+                    }
+                }
+            }
+
+            if Some(self.lowlink[v]) == self.indices[v] {
+                let mut scc = Vec::new();
+                while let Some(w) = self.stack.pop() {
+                    self.on_stack[w] = false;
+                    scc.push(w);
+                    if w == v {
+                        break;
+                    }
+                }
+                self.sccs.push(scc);
+            }
+        }
+    }
+
+    let n = adj.len();
+    let mut state = State {
+        adj,
+        index: 0,
+        indices: vec![None; n],
+        lowlink: vec![0; n],
+        on_stack: vec![false; n],
+        stack: Vec::new(),
+        sccs: Vec::new(),
+    };
+    for v in 0..n {
+        if state.indices[v].is_none() {
+            state.strongconnect(v);
+        }
+    }
+    state.sccs
+}
+
+/// Partition an induced bipartite subgraph (`in_eq`, `in_var`) into connected
+/// component blocks.
+fn connected_component_blocks(
+    in_eq: &[bool],
+    in_var: &[bool],
+    eq_adj: &[Vec<usize>],
+    var_adj: &[Vec<usize>],
+) -> Vec<Block> {
+    let mut visited_eq = vec![false; in_eq.len()];
+    let mut visited_var = vec![false; in_var.len()];
+    let mut blocks = Vec::new();
+
+    for start_eq in 0..in_eq.len() {
+        if !in_eq[start_eq] || visited_eq[start_eq] {
+            continue;
+        }
+        let mut equations = Vec::new();
+        let mut variables = Vec::new();
+        let mut queue = std::collections::VecDeque::new();
+        visited_eq[start_eq] = true;
+        queue.push_back((true, start_eq));
+        while let Some((is_eq, idx)) = queue.pop_front() {
+            if is_eq {
+                equations.push(idx);
+                for &var in &eq_adj[idx] {
+                    if in_var[var] && !visited_var[var] {
+                        visited_var[var] = true;
+                        queue.push_back((false, var));
+                    }
+                }
+            } else {
+                variables.push(idx);
+                for &eq in &var_adj[idx] {
+                    if in_eq[eq] && !visited_eq[eq] {
+                        visited_eq[eq] = true;
+                        queue.push_back((true, eq));
+                    }
+                }
+            }
+        }
+        equations.sort_unstable();
+        variables.sort_unstable();
+        let status = block_status(equations.len(), variables.len());
+        blocks.push(Block {
+            equations,
+            variables,
+            status,
+        });
+    }
+
+    // Any isolated variables with no equations in the subgraph.
+    for start_var in 0..in_var.len() {
+        if in_var[start_var] && !visited_var[start_var] {
+            visited_var[start_var] = true;
+            blocks.push(Block {
+                equations: Vec::new(),
+                variables: vec![start_var],
+                status: BlockStatus::UnderDetermined,
+            });
+        }
+    }
+
+    blocks
 }
 
 /// Drives a solve block by block.
@@ -315,5 +615,38 @@ mod tests {
         assert!(ok);
         assert!((x[0] - 1.0).abs() < 1e-8);
         assert!((x[1] - 2.0).abs() < 1e-8);
+    }
+
+    #[test]
+    fn dm_lower_triangular_two_square_blocks() {
+        use crate::components::EquationKey;
+        use super::super::structure::EqRef;
+
+        // Lower-triangular coupled system:
+        //   eq 0 depends only on var 0
+        //   eq 1 depends on var 0 and var 1
+        // Expected DM decomposition: 2 sequential 1×1 Square blocks in
+        // topological solve order: [{eq 0, var 0}, {eq 1, var 1}].
+        let graph = StructureGraph {
+            variables: vec![
+                VarRef { conn: ConnId(0), quantity: Quantity::MassFlow },
+                VarRef { conn: ConnId(0), quantity: Quantity::Pressure },
+            ],
+            equations: vec![
+                EqRef { comp: 0, key: EquationKey::MassFlowEquality },
+                EqRef { comp: 0, key: EquationKey::PressureRatio },
+            ],
+            equation_dependents: vec![vec![0], vec![0, 1]],
+            variable_equations: vec![vec![0, 1], vec![1]],
+        };
+
+        let dm = DulmageMendelsohn::decompose(&graph);
+        assert_eq!(dm.num_blocks(), 2);
+        assert_eq!(dm.blocks[0].status, BlockStatus::Square);
+        assert_eq!(dm.blocks[0].equations, vec![0]);
+        assert_eq!(dm.blocks[0].variables, vec![0]);
+        assert_eq!(dm.blocks[1].status, BlockStatus::Square);
+        assert_eq!(dm.blocks[1].equations, vec![1]);
+        assert_eq!(dm.blocks[1].variables, vec![1]);
     }
 }

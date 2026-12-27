@@ -141,6 +141,8 @@ impl HeatConnection {
 pub struct Ref {
     /// The referenced connection.
     pub obj: ConnId,
+    /// The referenced quantity.
+    pub quantity: crate::units::Quantity,
     /// Multiplicative factor.
     pub factor: f64,
     /// Additive delta (SI units).
@@ -148,9 +150,29 @@ pub struct Ref {
 }
 
 impl Ref {
-    /// Create a reference to `obj`'s property with the given factor and delta.
+    /// Create a reference to `obj`'s mass flow with the given factor and delta.
     pub fn new(obj: ConnId, factor: f64, delta: f64) -> Self {
-        Ref { obj, factor, delta }
+        Ref {
+            obj,
+            quantity: crate::units::Quantity::MassFlow,
+            factor,
+            delta,
+        }
+    }
+
+    /// Create a reference to `obj`'s specified `quantity` with the given factor and delta.
+    pub fn with_quantity(
+        obj: ConnId,
+        quantity: crate::units::Quantity,
+        factor: f64,
+        delta: f64,
+    ) -> Self {
+        Ref {
+            obj,
+            quantity,
+            factor,
+            delta,
+        }
     }
 
     /// Resolve the reference against a connection's value and write it back.
@@ -204,5 +226,26 @@ mod tests {
         let ref_obj = Ref::new(ConnId(7), 2.0, 10.0);
         ref_obj.resolve(|_| f64::NAN, |v| target_val = v);
         assert!(target_val.is_nan());
+    }
+
+    #[test]
+    fn ref_with_quantity_sets_quantity_and_resolves() {
+        let ref_obj = Ref::with_quantity(
+            ConnId(3),
+            crate::units::Quantity::Pressure,
+            1.5,
+            200.0,
+        );
+        assert_eq!(ref_obj.obj, ConnId(3));
+        assert_eq!(ref_obj.quantity, crate::units::Quantity::Pressure);
+        assert_eq!(ref_obj.factor, 1.5);
+        assert_eq!(ref_obj.delta, 200.0);
+
+        let default_ref = Ref::new(ConnId(3), 1.0, 0.0);
+        assert_eq!(default_ref.quantity, crate::units::Quantity::MassFlow);
+
+        let mut target_val = 0.0;
+        ref_obj.resolve(|_| 1000.0, |v| target_val = v);
+        assert!((target_val - 1700.0).abs() < 1e-9);
     }
 }

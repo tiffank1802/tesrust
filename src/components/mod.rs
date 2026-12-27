@@ -28,6 +28,7 @@ mod solar;
 mod simple_heat_exchanger;
 mod turbine;
 mod turbomachinery;
+mod user_defined;
 mod valve;
 
 pub use base::{Component, ComponentBase, CompId, CompVar, EquationKey};
@@ -56,4 +57,5 @@ pub use solar::{ParabolicTrough, SolarCollector, SolarParams};
 pub use simple_heat_exchanger::SimpleHeatExchanger;
 pub use turbine::Turbine;
 pub use turbomachinery::{SteamTurbine, TurboCompressor};
+pub use user_defined::{ResidualFn, UserDefinedEquation, UserDefinedVariable};
 pub use valve::Valve;

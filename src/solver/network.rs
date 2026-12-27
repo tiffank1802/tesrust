@@ -50,6 +50,9 @@ pub struct Network {
     pub status: Status,
     /// Reference specifications: `(target connection, Ref)`.
     pub refs: Vec<(ConnId, crate::connections::Ref)>,
+    /// Component variables that are solver-determined (not user-fixed),
+    /// remembered across repeated `solve()` calls so re-solving stays square.
+    free_comp_vars: Vec<(CompId, crate::components::CompVar)>,
     /// Next connection index to assign.
     next_conn: usize,
     /// Next component index to assign.
@@ -65,6 +68,7 @@ impl Network {
             backend: Box::new(MockFluidBackend::new()),
             status: Status::SetupError,
             refs: Vec::new(),
+            free_comp_vars: Vec::new(),
             next_conn: 0,
             next_comp: 0,
         }
@@ -130,6 +134,17 @@ impl Network {
     /// Called before solving. For the Phase-1 slice this wires the `inl`/`outl`
     /// port lists from the connections' source/target records.
     pub fn check_topology(&mut self) -> Result<()> {
+        // Clear port lists first so repeated calls to `solve()` do not
+        // duplicate connection handles.
+        for comp in self.components.iter_mut() {
+            let base = comp.base_mut();
+            base.inl.clear();
+            base.outl.clear();
+            base.power_inl.clear();
+            base.power_outl.clear();
+            base.heat_inl.clear();
+            base.heat_outl.clear();
+        }
         // Collect (comp, port, conn) triples first, then wire the ports
         // without holding an immutable borrow across a mutable borrow.
         let links: Vec<(CompId, String, ConnId, PortKind)> = self
@@ -137,12 +152,7 @@ impl Network {
             .iter()
             .map(|conn| {
                 let (src_comp, src_port) = conn.base().source.clone();
-                (
-                    src_comp,
-                    src_port,
-                    conn.base().id,
-                    PortKind::Outlet,
-                )
+                (src_comp, src_port, conn.base().id, PortKind::Outlet)
             })
             .chain(self.connections.iter().map(|conn| {
                 let (tgt_comp, tgt_port) = conn.base().target.clone();
@@ -158,12 +168,25 @@ impl Network {
     fn link_port(&mut self, comp: CompId, port: &str, conn: ConnId, kind: PortKind) {
         if let Some(comp) = self.components.get_mut(comp.0) {
             let base = comp.base_mut();
-            match (kind, port) {
-                (PortKind::Outlet, "out1") | (PortKind::Outlet, "out2")
-                    | (PortKind::Outlet, "out3") => base.outl.push(conn),
-                (PortKind::Inlet, "in1") | (PortKind::Inlet, "in2")
-                    | (PortKind::Inlet, "in3") => base.inl.push(conn),
-                _ => {}
+            match kind {
+                PortKind::Outlet => {
+                    if port.starts_with("power_out") {
+                        base.power_outl.push(conn);
+                    } else if port.starts_with("heat_out") {
+                        base.heat_outl.push(conn);
+                    } else if port.starts_with("out") {
+                        base.outl.push(conn);
+                    }
+                }
+                PortKind::Inlet => {
+                    if port.starts_with("power_in") {
+                        base.power_inl.push(conn);
+                    } else if port.starts_with("heat_in") {
+                        base.heat_inl.push(conn);
+                    } else if port.starts_with("in") {
+                        base.inl.push(conn);
+                    }
+                }
             }
         }
     }
@@ -214,11 +237,17 @@ impl Network {
                 free_vars.push(FreeVar::Conn(v.conn, v.quantity));
             }
         }
-        // Component variables: free if not given a value.
+        // Component variables: free if not given a value by the user
+        // (or already known to be solver-determined from a prior solve).
         for (ci, comp) in self.components.iter().enumerate() {
             for var in comp.comp_vars() {
                 let val = comp.comp_var_value(var);
-                if val.is_nan() {
+                let is_free = val.is_nan()
+                    || self.free_comp_vars.contains(&(CompId(ci), var));
+                if is_free {
+                    if !self.free_comp_vars.contains(&(CompId(ci), var)) {
+                        self.free_comp_vars.push((CompId(ci), var));
+                    }
                     free_vars.push(FreeVar::Comp(CompId(ci), var));
                 }
             }
@@ -268,13 +297,24 @@ impl Network {
                 .map(|eq| !comp_refs[eq.comp].dependents(&eq.key).is_empty())
                 .collect()
         };
+        let n_eq = active_eqs.iter().filter(|&&a| a).count();
+        let n_var = free_vars.len();
+        if n_eq < n_var {
+            self.status = Status::UnderDetermined;
+            return Ok(self.status);
+        }
+        if n_eq > n_var {
+            self.status = Status::OverDetermined;
+            return Ok(self.status);
+        }
+
         let residual_fn = |x: &[f64]| -> Vec<f64> {
             for (i, v) in free_vars.iter().enumerate() {
                 self.set_free_var(*v, x[i]);
             }
             let comp_refs: Vec<&dyn Component> =
                 self.components.iter().map(|c| c.as_ref()).collect();
-            let mut res = Vec::with_capacity(graph.num_equations());
+            let mut res = Vec::with_capacity(n_eq);
             for (eq, active) in graph.equations.iter().zip(active_eqs.iter()) {
                 if !*active {
                     continue;
@@ -295,8 +335,18 @@ impl Network {
             self.set_free_var(*v, x0[i]);
         }
 
+        // Post-processing: compute derived properties (T, v, s, vol, T_dew, T_bubble).
+        if outcome.converged {
+            let backend = self.backend.as_ref();
+            for conn in self.connections.iter_mut() {
+                conn.calc_results(backend);
+            }
+        }
+
         self.status = if outcome.converged {
             Status::Success
+        } else if outcome.singular {
+            Status::Aborted
         } else {
             Status::NonConvergence
         };
@@ -457,17 +507,42 @@ impl Network {
             }
         }
 
-        // 5. Resolve reference specifications (Ref): a referenced known value
-        //    is written into the target connection.
-        let mut ref_writes: Vec<(ConnId, f64)> = Vec::new();
+        // 5. Resolve reference specifications (Ref) across m, p, h, T.
+        let mut ref_writes: Vec<(ConnId, Quantity, f64)> = Vec::new();
         for (target, r) in &self.refs {
-            let val = self.connection(r.obj).base().m;
+            let src = self.connection(r.obj).base();
+            let val = match r.quantity {
+                Quantity::MassFlow => src.m,
+                Quantity::Pressure => src.p,
+                Quantity::Enthalpy => src.h,
+                Quantity::Temperature => src.t_spec,
+                _ => f64::NAN,
+            };
             if val.is_finite() {
-                ref_writes.push((*target, val * r.factor + r.delta));
+                ref_writes.push((*target, r.quantity, val * r.factor + r.delta));
             }
         }
-        for (target, v) in ref_writes {
-            self.connection_mut(target).base_mut().m = v;
+        for (target, qty, v) in ref_writes {
+            let c = self.connection_mut(target);
+            match qty {
+                Quantity::MassFlow => {
+                    c.base_mut().m = v;
+                    c.base_mut().spec.m = true;
+                }
+                Quantity::Pressure => {
+                    c.base_mut().p = v;
+                    c.base_mut().spec.p = true;
+                }
+                Quantity::Enthalpy => {
+                    c.base_mut().h = v;
+                    c.base_mut().spec.h = true;
+                }
+                Quantity::Temperature => {
+                    c.base_mut().t_spec = v;
+                    c.base_mut().spec.t = true;
+                }
+                _ => {}
+            }
         }
         Ok(())
     }

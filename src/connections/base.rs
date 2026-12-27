@@ -68,6 +68,18 @@ pub struct ConnectionBase {
     pub td_dew_spec: f64,
     /// Bubble-point temperature, K (stored when a `td_bubble` spec is set).
     pub td_bubble_spec: f64,
+    /// Derived temperature, K (populated by post-processing).
+    pub t: f64,
+    /// Derived specific volume, m³/kg (populated by post-processing).
+    pub v: f64,
+    /// Derived specific entropy, J/(kg·K) (populated by post-processing).
+    pub s: f64,
+    /// Derived volumetric flow rate `m * v`, m³/s (populated by post-processing).
+    pub vol: f64,
+    /// Derived dew-point temperature, K (populated by post-processing).
+    pub t_dew: f64,
+    /// Derived bubble-point temperature, K (populated by post-processing).
+    pub t_bubble: f64,
     /// Fluid composition (mass fractions over the network fluid list).
     pub fluid: FluidComposition,
     /// Specification flags.
@@ -97,6 +109,12 @@ impl ConnectionBase {
             x_spec: f64::NAN,
             td_dew_spec: f64::NAN,
             td_bubble_spec: f64::NAN,
+            t: f64::NAN,
+            v: f64::NAN,
+            s: f64::NAN,
+            vol: f64::NAN,
+            t_dew: f64::NAN,
+            t_bubble: f64::NAN,
             fluid: FluidComposition::new(),
             spec: Spec::default(),
             source,
@@ -246,6 +264,27 @@ impl Connection {
         backend.t_ph(fluid, self.base.p, self.base.h).ok()
     }
 
+    /// Populate derived post-processing fields (`t`, `s`, `v`, `vol`, `t_dew`,
+    /// `t_bubble`) from `(p, h, fluid)` via the fluid backend.
+    pub fn calc_results(&mut self, backend: &dyn FluidBackend) {
+        if !(self.base.p.is_finite() && self.base.h.is_finite()) {
+            return;
+        }
+        let Some(fluid) = self.base.fluid.fluids.first() else {
+            return;
+        };
+        if let Ok(bundle) = backend.t_ph(fluid, self.base.p, self.base.h) {
+            self.base.t = bundle.t;
+            self.base.s = bundle.s;
+            self.base.v = bundle.v;
+            if self.base.m.is_finite() {
+                self.base.vol = self.base.m * bundle.v;
+            }
+        }
+        self.base.t_dew = backend.t_dew(fluid, self.base.p).unwrap_or(f64::NAN);
+        self.base.t_bubble = backend.t_bubble(fluid, self.base.p).unwrap_or(f64::NAN);
+    }
+
     /// The connection's temperature (K) from `(p, h)` via the backend.
     pub fn temperature(&self, backend: &dyn FluidBackend) -> Option<f64> {
         let fluid = self.base.fluid.fluids.first()?;
@@ -299,5 +338,30 @@ mod tests {
         assert!(c.base().spec.any());
         assert_eq!(c.base().m, 1.0);
         assert_eq!(c.base().p, 1e5);
+    }
+
+    #[test]
+    fn calc_results_populates_derived_properties() {
+        let backend = crate::fluid::MockFluidBackend::new();
+        let mut c = Connection::new(ConnectionBase::new(
+            ConnId(0),
+            "stream",
+            (CompId(0), "out1".into()),
+            (CompId(1), "in1".into()),
+        ));
+        c.base_mut().fluid = FluidComposition::from_map(&[("water".to_string(), 1.0)]);
+        c.set_m(2.5);
+        c.set_p(1e5);
+        c.set_h(0.0);
+
+        c.calc_results(&backend);
+
+        let expected = backend.t_ph("water", 1e5, 0.0).unwrap();
+        assert!((c.base().t - expected.t).abs() < 1e-9);
+        assert!((c.base().s - expected.s).abs() < 1e-9);
+        assert!((c.base().v - expected.v).abs() < 1e-9);
+        assert!((c.base().vol - 2.5 * expected.v).abs() < 1e-9);
+        assert!(c.base().t_dew.is_finite());
+        assert!(c.base().t_bubble.is_finite());
     }
 }
