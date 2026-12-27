@@ -19,12 +19,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install Rust WASM target
-        run: rustup target add wasm32-unknown-unknown
-      - name: Build tesrust.wasm
-        run: |
-          cargo build --target wasm32-unknown-unknown --release --lib
-          cp target/wasm32-unknown-unknown/release/tesrust.wasm book/src/tesrust.wasm
       - name: Install mdBook
         uses: peaceiris/actions-mdbook@v2
         with:

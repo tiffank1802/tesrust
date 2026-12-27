@@ -1,0 +1,91 @@
+# Installation & CoolProp
+
+## 1. Installation standard (zéro dépendance)
+
+Ajoute `tesrust` dans le `Cargo.toml` de ton projet :
+
+```toml
+[dependencies]
+tesrust = "0.1"
+```
+
+Par défaut, la crate compile sans aucune dépendance externe et utilise `MockFluidBackend` (modèle de gaz parfait analytique utile pour les tests rapides, le prototypage topologique et le CI).
+
+---
+
+## 2. Activer CoolProp (`--features coolprop`)
+
+Pour obtenir la **parité numérique réelle avec TESPy `v0.11.4`** (écarts relatifs mesurés entre `10⁻¹⁰` et `10⁻¹³` sur les cycles eau et R134a), active la feature `coolprop` :
+
+```toml
+[dependencies]
+tesrust = { version = "0.1", features = ["coolprop"] }
+```
+
+Cette feature lie dynamiquement la bibliothèque partagée C de CoolProp (`libCoolProp.dylib` sur macOS, `libCoolProp.so` sur Linux, `CoolProp.dll` sur Windows).
+
+### Compiler `libCoolProp` depuis les sources (ex. macOS Apple Silicon `arm64`)
+
+```bash
+git clone --depth 1 --branch v8.1.0 --recursive https://github.com/CoolProp/CoolProp.git /tmp/CoolProp
+cmake -S /tmp/CoolProp -B /tmp/CoolProp/build \
+  -DCMAKE_OSX_ARCHITECTURES=arm64 \
+  -DCOOLPROP_SHARED_LIBRARY=ON \
+  -DCOOLPROP_STATIC_LIBRARY=OFF \
+  -DCMAKE_BUILD_TYPE=Release
+cmake --build /tmp/CoolProp/build -j 8
+```
+
+### Lancer les tests et exemples liés à CoolProp
+
+```bash
+RUSTFLAGS="-L /tmp/CoolProp/build -C link-arg=-Wl,-rpath,/tmp/CoolProp/build" \
+  cargo test --features coolprop
+
+RUSTFLAGS="-L /tmp/CoolProp/build -C link-arg=-Wl,-rpath,/tmp/CoolProp/build" \
+  cargo run --example parity_report --features coolprop
+```
+
+---
+
+## 3. Premier réseau minimal (`Source → Pump → Sink`)
+
+```rust,noplayground
+use tesrust::components::{CompId, Pump, Sink, Source};
+use tesrust::connections::{ConnId, Connection, ConnectionBase};
+use tesrust::data::FluidComposition;
+use tesrust::solver::{Network, Status};
+
+fn main() {
+    // Utilise Network::with_backend(Box::new(CoolPropBackend::new())) avec --features coolprop
+    let mut nw = Network::new();
+
+    let src = nw.add_component(Source::new(CompId(0), "src"));
+    let snk = nw.add_component(Sink::new(CompId(1), "snk"));
+    let pu  = nw.add_component(Pump::new(CompId(2), "pump"));
+
+    let water = FluidComposition::from_map(&[("water".into(), 1.0)]);
+
+    let mut inc = Connection::new(ConnectionBase::new(
+        ConnId(0), "inc", (src, "out1".into()), (pu, "in1".into()),
+    ));
+    inc.set_m(1.0);        // 1 kg/s
+    inc.set_p(100_000.0);  // 1 bar (Pa)
+    inc.set_t(293.15);     // 20 °C (K)
+    inc.base_mut().fluid = water.clone();
+
+    let mut outg = Connection::new(ConnectionBase::new(
+        ConnId(1), "outg", (pu, "out1".into()), (snk, "in1".into()),
+    ));
+    outg.set_p(500_000.0); // 5 bar (Pa)
+    outg.base_mut().fluid = water;
+
+    nw.add_connection(inc);
+    nw.add_connection(outg);
+    nw.components[2].as_any_mut().downcast_mut::<Pump>().unwrap().set_eta_s(0.8);
+
+    let status = nw.solve("design").unwrap();
+    assert_eq!(status, Status::Success);
+    println!("h_out = {:.2} kJ/kg", nw.connection(ConnId(1)).base().h / 1e3);
+}
+```

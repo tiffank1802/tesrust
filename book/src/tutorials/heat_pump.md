@@ -2,7 +2,7 @@
 
 Ce tutoriel reproduit pas-à-pas le **tutoriel pompe à chaleur de TESPy** : construire une boucle fermée de réfrigération au **R134a**, comprendre les degrés de liberté, résoudre le point de design, calculer le **COP** et exporter les diagrammes.
 
-> 💡 **Compilation interactive** : les blocs marqués `editable` disposent d'un éditeur intégré (Rust Playground) ; tu peux aussi tester localement avec `cargo run --example parity_report --features coolprop` ou sur [Compiler Explorer (godbolt.org)](https://godbolt.org/).
+> Pour exécuter cet exemple localement avec CoolProp v8.1.0 : `cargo run --example parity_report --features coolprop`.
 
 ---
 
@@ -37,7 +37,7 @@ Sur 5 connexions, chaque connexion a 3 inconnues principales $(m, p, h)$ :
 
 ## 3. Code complet (exécutable)
 
-```rust,editable
+```rust,noplayground
 use tesrust::components::{
     CompId, Compressor, CycleCloser, SimpleHeatExchanger, Valve,
 };

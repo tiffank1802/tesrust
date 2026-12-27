@@ -15,7 +15,7 @@ $$\eta_{\text{th}} = \frac{|P_{\text{turb}}| - P_{\text{pump}}}{Q_{\text{in}}}$$
 
 ## 2. Exemple exécutable : détente turbine vapeur (50 bar, 500 °C → 1 bar)
 
-```rust,editable
+```rust,noplayground
 use tesrust::components::{CompId, Sink, Source, Turbine};
 use tesrust::connections::{ConnId, Connection, ConnectionBase};
 use tesrust::data::FluidComposition;

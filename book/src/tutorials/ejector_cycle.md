@@ -12,7 +12,7 @@ Un **éjecteur** utilise un flux primaire haute pression (*motive*, `in1`) pour 
 
 ## 2. Comparer les 3 modèles sur un même point de fonctionnement
 
-```rust,editable
+```rust,noplayground
 use tesrust::components::{CompId, Ejector};
 use tesrust::connections::{ConnId, Connection, ConnectionBase};
 use tesrust::data::FluidComposition;
