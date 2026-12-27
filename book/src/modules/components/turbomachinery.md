@@ -24,11 +24,42 @@ Compression d'un fluide liquide (incompressible ou faiblement compressible).
 - **Courbes caractéristiques** : supporte `eta_s_char` et `flow_char` (`CharLine`).
 
 ```rust,noplayground
-use tesrust::components::{CompId, Pump};
+use tesrust::components::{CompId, CompVar, Pump, Sink, Source};
+use tesrust::connections::{ConnId, Connection, ConnectionBase};
+use tesrust::data::FluidComposition;
+use tesrust::fluid::CoolPropBackend;
+use tesrust::solver::{Network, Status};
 
-let mut pump = Pump::new(CompId(2), "feed_pump");
-pump.set_eta_s(0.80);
+let mut nw = Network::with_backend(Box::new(CoolPropBackend::new()));
+let src = nw.add_component(Source::new(CompId(0), "src"));
+let pu  = nw.add_component(Pump::new(CompId(1), "pump"));
+let snk = nw.add_component(Sink::new(CompId(2), "snk"));
+
+let water = FluidComposition::from_map(&[("water".into(), 1.0)]);
+let mut inc = Connection::new(ConnectionBase::new(ConnId(0), "inc", (src, "out1".into()), (pu, "in1".into())));
+inc.set_m(1.0); inc.set_p(100_000.0); inc.set_t(293.15); inc.base_mut().fluid = water.clone();
+
+let mut outg = Connection::new(ConnectionBase::new(ConnId(1), "outg", (pu, "out1".into()), (snk, "in1".into())));
+outg.set_p(500_000.0); outg.base_mut().fluid = water;
+
+nw.add_connection(inc);
+nw.add_connection(outg);
+nw.components[1].as_any_mut().downcast_mut::<Pump>().unwrap().set_eta_s(0.80);
+
+assert_eq!(nw.solve("design").unwrap(), Status::Success);
+assert!((nw.components[1].comp_var_value(CompVar::Power) - 500.853).abs() < 1e-2);
 ```
+
+**Sortie réelle (`CoolProp v8.1.0`) :**
+```text
+=== [EX1] Pump (water 1 -> 5 bar, T=20 C, eta_s=0.80) ===
+status = Success
+h_in   = 84.006 kJ/kg
+h_out  = 84.507 kJ/kg
+P_pump = 500.853 W
+```
+
+![Schéma P&ID Source → Pump → Sink](../../assets/pump_circuit.svg)
 
 ---
 

@@ -433,13 +433,16 @@ impl FluidBackend for CoolPropBackend {
         self.fluid_param_double(fluid, "Tcrit").unwrap_or(0.0)
     }
 
-    fn t_ph(        &self, fluid: &str, p: f64, h: f64) -> Result<PropertyBundle> {
-        let (t, _, v, _, s, _) = self.update_common(&[fluid], &[1.0], "PH", p, h)?;
+    fn t_ph(&self, fluid: &str, p: f64, h: f64) -> Result<PropertyBundle> {
+        let t = self.props_si("T", "P", p, "H", h, fluid)?;
+        let s = self.props_si("S", "P", p, "H", h, fluid)?;
+        let d = self.props_si("D", "P", p, "H", h, fluid)?;
+        let v = if d > 0.0 { 1.0 / d } else { f64::NAN };
         Ok(PropertyBundle {
             t,
             s,
             v,
-            phase: self.phase_ph(fluid, p, h)?,
+            phase: self.phase_ph(fluid, p, h).unwrap_or(Phase::Unknown),
         })
     }
 

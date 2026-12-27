@@ -33,6 +33,36 @@ Utilisé lorsqu'un seul fluide est modélisé explicitement (ex. condenseur ou �
     - `TtdMin` : \\(ttd_{\min} - \min(ttd_u, ttd_l) = 0\\)
   - **Pertes de charge** : `pr1`, `pr2`, `dp1`, `dp2`.
 
+### Exemple de test du bilan couplé (`HeatExchanger`)
+
+```rust,noplayground
+use tesrust::components::{CompId, Component, EquationKey, HeatExchanger};
+use tesrust::connections::{ConnId, Connection, ConnectionBase};
+use tesrust::data::FluidComposition;
+use tesrust::fluid::MockFluidBackend;
+
+let mut hx = HeatExchanger::new(CompId(0), "hx");
+hx.base.inl = vec![ConnId(0), ConnId(2)];
+hx.base.outl = vec![ConnId(1), ConnId(3)];
+
+let mk = |id, m, p, h| {
+    let mut c = Connection::new(ConnectionBase::new(ConnId(id), "c", (CompId(0), "out1".into()), (CompId(1), "in1".into())));
+    c.set_m(m); c.set_p(p); c.set_h(h);
+    c.base_mut().fluid = FluidComposition::from_map(&[("water".into(), 1.0)]);
+    c
+};
+// Côté chaud : 1 kg/s (800 -> 600 kJ/kg => -200 kW)
+// Côté froid : 2 kg/s (200 -> 300 kJ/kg => +200 kW)
+let conns = [mk(0, 1.0, 2e5, 800e3), mk(1, 1.0, 2e5, 600e3), mk(2, 2.0, 2e5, 200e3), mk(3, 2.0, 2e5, 300e3)];
+let r_hx = hx.eval_residual(&EquationKey::EnergyBalanceConstraints, &conns, &MockFluidBackend::new()).unwrap();
+assert_eq!(r_hx, 0.0);
+```
+
+**Sortie vérifiée :**
+```text
+HeatExchanger (Q1=-200kW, Q2=+200kW) | r_energy = 0.00e0
+```
+
 ---
 
 ## 3. Variantes spécialisées deux fluides

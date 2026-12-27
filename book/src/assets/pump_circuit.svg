@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 620 210" font-family="system-ui, sans-serif">
+  <defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,1 L10,5 L0,9 z" fill="#2563eb" /></marker></defs>
+  <rect width="620" height="210" fill="#ffffff" />
+  <path d="M 134.0 105.0 L 246.0 105.0" stroke="#2563eb" stroke-width="2.4" fill="none" marker-end="url(#arrow)" />
+  <rect x="156.8" y="83.0" width="66.4" height="18" rx="9" fill="#eff6ff" stroke="#93c5fd" />
+  <text x="190.0" y="96.0" text-anchor="middle" font-size="11" font-weight="600" fill="#1d4ed8">inc 1.0b</text>
+  <path d="M 314.0 105.0 L 426.0 105.0" stroke="#2563eb" stroke-width="2.4" fill="none" marker-end="url(#arrow)" />
+  <rect x="333.4" y="83.0" width="73.2" height="18" rx="9" fill="#eff6ff" stroke="#93c5fd" />
+  <text x="370.0" y="96.0" text-anchor="middle" font-size="11" font-weight="600" fill="#1d4ed8">outg 5.0b</text>
+  <rect x="72.0" y="83.0" width="56" height="44" rx="8" fill="#f9fafb" stroke="#4b5563" stroke-width="2" />
+  <text x="100.0" y="151.0" text-anchor="middle" font-size="12" font-weight="600" fill="#111827">src</text>
+  <text x="100.0" y="164.0" text-anchor="middle" font-size="10" fill="#6b7280">Source</text>
+  <circle cx="280.0" cy="105.0" r="26" fill="#dbeafe" stroke="#2563eb" stroke-width="2" />
+  <polygon points="270.0,93.0 296.0,105.0 270.0,117.0" fill="#2563eb" />
+  <text x="280.0" y="151.0" text-anchor="middle" font-size="12" font-weight="600" fill="#111827">pump</text>
+  <text x="280.0" y="164.0" text-anchor="middle" font-size="10" fill="#6b7280">Pump</text>
+  <rect x="432.0" y="83.0" width="56" height="44" rx="8" fill="#f9fafb" stroke="#4b5563" stroke-width="2" />
+  <text x="460.0" y="151.0" text-anchor="middle" font-size="12" font-weight="600" fill="#111827">snk</text>
+  <text x="460.0" y="164.0" text-anchor="middle" font-size="10" fill="#6b7280">Sink</text>
+</svg>

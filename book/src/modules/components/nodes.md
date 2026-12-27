@@ -13,6 +13,36 @@
   - Bilan énergétique adiabatique : \\(m_{\text{out}} h_{\text{out}} - \sum_{i=1}^n m_{\text{in},i} h_{\text{in},i} = 0\\)
   - Égalité de pression : \\(p_{\text{out}} - p_{\text{in},i} = 0\\)
 
+### Exemple de test (`Merge`)
+
+```rust,noplayground
+use tesrust::components::{CompId, Component, EquationKey, Merge};
+use tesrust::connections::{ConnId, Connection, ConnectionBase};
+use tesrust::data::FluidComposition;
+use tesrust::fluid::MockFluidBackend;
+
+let mut mg = Merge::new(CompId(0), "merge");
+mg.base.inl = vec![ConnId(0), ConnId(1)];
+mg.base.outl = vec![ConnId(2)];
+
+let mk = |id, m, p, h| {
+    let mut c = Connection::new(ConnectionBase::new(ConnId(id), "c", (CompId(0), "out1".into()), (CompId(1), "in1".into())));
+    c.set_m(m); c.set_p(p); c.set_h(h);
+    c.base_mut().fluid = FluidComposition::from_map(&[("water".into(), 1.0)]);
+    c
+};
+// 1 kg/s @ 400 kJ/kg + 3 kg/s @ 200 kJ/kg -> 4 kg/s @ 250 kJ/kg
+let conns = [mk(0, 1.0, 2e5, 400e3), mk(1, 3.0, 2e5, 200e3), mk(2, 4.0, 2e5, 250e3)];
+let b = MockFluidBackend::new();
+assert_eq!(mg.eval_residual(&EquationKey::FluidBalance, &conns, &b).unwrap(), 0.0);
+assert_eq!(mg.eval_residual(&EquationKey::EnergyBalanceConstraints, &conns, &b).unwrap(), 0.0);
+```
+
+**Sortie vérifiée :**
+```text
+Merge (1+3 -> 4 kg/s, h_out=250kJ/kg) | r_mass = 0.00e0 | r_energy = 0.00e0
+```
+
 ---
 
 ## 2. `Splitter` (Diviseur \\(1 \to n\\))

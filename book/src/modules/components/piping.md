@@ -41,9 +41,29 @@ Modélise une conduite industrielle avec perte de charge et échange thermique a
   - `Q` (`set_q(q)`) (flux thermique imposé ou calculé).
 
 ```rust,noplayground
-use tesrust::components::{CompId, Pipe};
+use tesrust::components::{CompId, Component, EquationKey, Pipe};
+use tesrust::connections::{ConnId, Connection, ConnectionBase};
+use tesrust::fluid::MockFluidBackend;
 
-let mut pipe = Pipe::new(CompId(4), "steam_line");
-pipe.set_pr(0.98);
-pipe.set_q(-1_500.0); // 1.5 kW de pertes thermiques
+let mut pipe = Pipe::new(CompId(0), "line");
+pipe.base.inl = vec![ConnId(0)];
+pipe.base.outl = vec![ConnId(1)];
+pipe.set_q(-10_000.0); // 10 kW de pertes thermiques
+pipe.set_pr(0.95);
+
+let mut c0 = Connection::new(ConnectionBase::new(ConnId(0), "in", (CompId(9), "out1".into()), (CompId(0), "in1".into())));
+c0.set_m(2.0); c0.set_p(200_000.0); c0.set_h(500_000.0);
+let mut c1 = Connection::new(ConnectionBase::new(ConnId(1), "out", (CompId(0), "out1".into()), (CompId(9), "in1".into())));
+c1.set_m(2.0); c1.set_p(190_000.0); c1.set_h(495_000.0);
+
+let backend = MockFluidBackend::new();
+let r_e = pipe.eval_residual(&EquationKey::EnergyBalance, &[c0.clone(), c1.clone()], &backend).unwrap();
+let r_p = pipe.eval_residual(&EquationKey::PressureRatio, &[c0, c1], &backend).unwrap();
+assert_eq!(r_e, 0.0);
+assert_eq!(r_p, 0.0);
+```
+
+**Sortie vérifiée :**
+```text
+Pipe (Q=-10 kW, pr=0.95) | r_energy = 0.00e0 | r_pr = 0.00e0
 ```

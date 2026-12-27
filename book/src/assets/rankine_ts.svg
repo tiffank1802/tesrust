@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 420" font-family="system-ui, sans-serif">
+  <defs>
+    <clipPath id="plot-clip"><rect x="76" y="44" width="572" height="318" /></clipPath>
+    <marker id="cyc-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,1 L10,5 L0,9 z" fill="#dc2626" /></marker>
+  </defs>
+  <rect width="680" height="420" fill="#ffffff" />
+  <text x="340" y="26" text-anchor="middle" font-size="15" font-weight="700" fill="#0f172a">T-s Diagram (tesrust)</text>
+  <rect x="76" y="44" width="572" height="318" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2" />
+  <line x1="76.0" y1="44" x2="76.0" y2="362.0" stroke="#e2e8f0" stroke-dasharray="3 3" />
+  <text x="76.0" y="378.0" text-anchor="middle" font-size="11" fill="#475569">-3.5</text>
+  <line x1="76" y1="362.0" x2="648.0" y2="362.0" stroke="#e2e8f0" stroke-dasharray="3 3" />
+  <text x="68.0" y="366.0" text-anchor="end" font-size="11" fill="#475569">-69.9</text>
+  <line x1="190.4" y1="44" x2="190.4" y2="362.0" stroke="#e2e8f0" stroke-dasharray="3 3" />
+  <text x="190.4" y="378.0" text-anchor="middle" font-size="11" fill="#475569">-0.3</text>
+  <line x1="76" y1="298.4" x2="648.0" y2="298.4" stroke="#e2e8f0" stroke-dasharray="3 3" />
+  <text x="68.0" y="302.4" text-anchor="end" font-size="11" fill="#475569">64.7</text>
+  <line x1="304.8" y1="44" x2="304.8" y2="362.0" stroke="#e2e8f0" stroke-dasharray="3 3" />
+  <text x="304.8" y="378.0" text-anchor="middle" font-size="11" fill="#475569">2.8</text>
+  <line x1="76" y1="234.8" x2="648.0" y2="234.8" stroke="#e2e8f0" stroke-dasharray="3 3" />
+  <text x="68.0" y="238.8" text-anchor="end" font-size="11" fill="#475569">199.2</text>
+  <line x1="419.2" y1="44" x2="419.2" y2="362.0" stroke="#e2e8f0" stroke-dasharray="3 3" />
+  <text x="419.2" y="378.0" text-anchor="middle" font-size="11" fill="#475569">6.0</text>
+  <line x1="76" y1="171.2" x2="648.0" y2="171.2" stroke="#e2e8f0" stroke-dasharray="3 3" />
+  <text x="68.0" y="175.2" text-anchor="end" font-size="11" fill="#475569">333.7</text>
+  <line x1="533.6" y1="44" x2="533.6" y2="362.0" stroke="#e2e8f0" stroke-dasharray="3 3" />
+  <text x="533.6" y="378.0" text-anchor="middle" font-size="11" fill="#475569">9.2</text>
+  <line x1="76" y1="107.6" x2="648.0" y2="107.6" stroke="#e2e8f0" stroke-dasharray="3 3" />
+  <text x="68.0" y="111.6" text-anchor="end" font-size="11" fill="#475569">468.2</text>
+  <line x1="648.0" y1="44" x2="648.0" y2="362.0" stroke="#e2e8f0" stroke-dasharray="3 3" />
+  <text x="648.0" y="378.0" text-anchor="middle" font-size="11" fill="#475569">12.4</text>
+  <line x1="76" y1="44.0" x2="648.0" y2="44.0" stroke="#e2e8f0" stroke-dasharray="3 3" />
+  <text x="68.0" y="48.0" text-anchor="end" font-size="11" fill="#475569">602.8</text>
+  <g clip-path="url(#plot-clip)">
+    <path d="M219.7,313.4 L226.0,307.3 L241.8,290.5 L249.5,281.9 L257.6,272.1 L269.5,257.2 L279.5,243.9 L290.6,228.6 L307.6,204.2 L323.4,181.9 L335.0,167.2 L346.9,156.1 L361.0,152.2 L361.0,152.2 L379.8,156.1 L393.5,167.2 L404.4,181.9 L417.3,204.2 L430.4,228.6 L439.3,243.9 L447.7,257.2 L458.7,272.1 L467.1,281.9 L475.5,290.5 L495.5,307.3 L504.3,313.4 " fill="#e0f2fe" fill-opacity="0.40" stroke="#0284c7" stroke-width="2" />
+    <path d="M276.6,313.4 L279.9,307.3 L288.6,290.5 L293.0,281.9 L297.8,272.1 L305.1,257.2 L311.4,243.9 L318.5,228.6 L329.5,204.2 L339.6,181.9 L346.7,167.2 L353.5,156.1 L361.0,152.2 " fill="none" stroke="#7dd3fc" stroke-width="1" stroke-dasharray="2 3" />
+    <path d="M333.5,313.4 L333.8,307.3 L335.3,290.5 L336.5,281.9 L338.1,272.1 L340.8,257.2 L343.4,243.9 L346.5,228.6 L351.5,204.2 L355.8,181.9 L358.4,167.2 L360.1,156.1 L361.0,152.2 " fill="none" stroke="#7dd3fc" stroke-width="1" stroke-dasharray="2 3" />
+    <path d="M390.5,313.4 L387.7,307.3 L382.0,290.5 L380.0,281.9 L378.3,272.1 L376.4,257.2 L375.3,243.9 L374.5,228.6 L373.4,204.2 L372.0,181.9 L370.1,167.2 L366.7,156.1 L361.0,152.2 " fill="none" stroke="#7dd3fc" stroke-width="1" stroke-dasharray="2 3" />
+    <path d="M447.4,313.4 L441.6,307.3 L428.8,290.5 L423.5,281.9 L418.5,272.1 L412.1,257.2 L407.3,243.9 L402.4,228.6 L395.4,204.2 L388.2,181.9 L381.8,167.2 L373.2,156.1 L361.0,152.2 " fill="none" stroke="#7dd3fc" stroke-width="1" stroke-dasharray="2 3" />
+    <line x1="226.0" y1="307.3" x2="495.5" y2="307.3" stroke="#bae6fd" stroke-width="1" />
+    <line x1="257.6" y1="272.1" x2="458.7" y2="272.1" stroke="#bae6fd" stroke-width="1" />
+    <line x1="290.6" y1="228.6" x2="430.4" y2="228.6" stroke="#bae6fd" stroke-width="1" />
+    <line x1="335.0" y1="167.2" x2="393.5" y2="167.2" stroke="#bae6fd" stroke-width="1" />
+    <circle cx="361.0" cy="152.2" r="3.5" fill="#0369a1" />
+    <text x="367.0" y="148.2" font-size="10.5" font-weight="600" fill="#0369a1">CP</text>
+  </g>
+  <line x1="223.3" y1="309.9" x2="453.4" y2="92.6" stroke="#dc2626" stroke-width="2.6" marker-end="url(#cyc-arr)" />
+  <line x1="453.4" y1="92.6" x2="466.4" y2="281.9" stroke="#dc2626" stroke-width="2.6" marker-end="url(#cyc-arr)" />
+  <line x1="466.4" y1="281.9" x2="223.2" y2="310.1" stroke="#dc2626" stroke-width="2.6" marker-end="url(#cyc-arr)" />
+  <line x1="223.2" y1="310.1" x2="223.2" y2="310.1" stroke="#dc2626" stroke-width="2.6" marker-end="url(#cyc-arr)" />
+  <circle cx="223.3" cy="309.9" r="5" fill="#dc2626" stroke="#ffffff" stroke-width="1.8" />
+  <text x="231.3" y="302.9" font-size="11.5" font-weight="600" fill="#0f172a">c1 (0.6, 40.4)</text>
+  <circle cx="453.4" cy="92.6" r="5" fill="#dc2626" stroke="#ffffff" stroke-width="1.8" />
+  <text x="461.4" y="85.6" font-size="11.5" font-weight="600" fill="#0f172a">c2 (7.0, 500.0)</text>
+  <circle cx="466.4" cy="281.9" r="5" fill="#dc2626" stroke="#ffffff" stroke-width="1.8" />
+  <text x="474.4" y="274.9" font-size="11.5" font-weight="600" fill="#0f172a">c3 (7.3, 99.6)</text>
+  <circle cx="223.2" cy="310.1" r="5" fill="#dc2626" stroke="#ffffff" stroke-width="1.8" />
+  <text x="231.2" y="303.1" font-size="11.5" font-weight="600" fill="#0f172a">c4 (0.6, 40.0)</text>
+  <circle cx="223.2" cy="310.1" r="5" fill="#dc2626" stroke="#ffffff" stroke-width="1.8" />
+  <text x="231.2" y="303.1" font-size="11.5" font-weight="600" fill="#0f172a">cc (0.6, 40.0)</text>
+  <text x="362" y="406" text-anchor="middle" font-size="12" font-weight="600" fill="#1e293b">Specific entropy s (kJ/(kg·K))</text>
+  <text x="18" y="203" text-anchor="middle" font-size="12" font-weight="600" fill="#1e293b" transform="rotate(-90 18 203)">Temperature T (°C)</text>
+</svg>

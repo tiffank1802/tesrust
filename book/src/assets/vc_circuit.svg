@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 660 340" font-family="system-ui, sans-serif">
+  <defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,1 L10,5 L0,9 z" fill="#2563eb" /></marker></defs>
+  <rect width="660" height="340" fill="#ffffff" />
+  <path d="M 134.0 95.0 L 246.0 95.0" stroke="#2563eb" stroke-width="2.4" fill="none" marker-end="url(#arrow)" />
+  <rect x="156.8" y="73.0" width="66.4" height="18" rx="9" fill="#eff6ff" stroke="#93c5fd" />
+  <text x="190.0" y="86.0" text-anchor="middle" font-size="11" font-weight="600" fill="#1d4ed8">c1 12.0b</text>
+  <path d="M 314.0 95.0 L 426.0 95.0" stroke="#2563eb" stroke-width="2.4" fill="none" marker-end="url(#arrow)" />
+  <rect x="336.8" y="73.0" width="66.4" height="18" rx="9" fill="#eff6ff" stroke="#93c5fd" />
+  <text x="370.0" y="86.0" text-anchor="middle" font-size="11" font-weight="600" fill="#1d4ed8">c2 11.8b</text>
+  <path d="M 460.0 127.0 L 460.0 213.0" stroke="#2563eb" stroke-width="2.4" fill="none" marker-end="url(#arrow)" />
+  <rect x="430.2" y="148.0" width="59.6" height="18" rx="9" fill="#eff6ff" stroke="#93c5fd" />
+  <text x="460.0" y="161.0" text-anchor="middle" font-size="11" font-weight="600" fill="#1d4ed8">c3 3.5b</text>
+  <path d="M 426.0 245.0 L 314.0 245.0" stroke="#2563eb" stroke-width="2.4" fill="none" marker-end="url(#arrow)" />
+  <rect x="340.2" y="223.0" width="59.6" height="18" rx="9" fill="#eff6ff" stroke="#93c5fd" />
+  <text x="370.0" y="236.0" text-anchor="middle" font-size="11" font-weight="600" fill="#1d4ed8">c4 3.4b</text>
+  <path d="M 280.0 213.0 L 100.0 127.0" stroke="#2563eb" stroke-width="2.4" fill="none" marker-end="url(#arrow)" />
+  <rect x="160.2" y="148.0" width="59.6" height="18" rx="9" fill="#eff6ff" stroke="#93c5fd" />
+  <text x="190.0" y="161.0" text-anchor="middle" font-size="11" font-weight="600" fill="#1d4ed8">cc 3.4b</text>
+  <polygon points="72.0,69.0 128.0,81.0 128.0,109.0 72.0,121.0" fill="#fef3c7" stroke="#d97706" stroke-width="2" />
+  <text x="100.0" y="141.0" text-anchor="middle" font-size="12" font-weight="600" fill="#111827">compressor</text>
+  <text x="100.0" y="154.0" text-anchor="middle" font-size="10" fill="#6b7280">Compressor</text>
+  <circle cx="280.0" cy="95.0" r="26" fill="#dcfce7" stroke="#16a34a" stroke-width="2" />
+  <polyline points="262.0,95.0 274.0,83.0 286.0,107.0 298.0,95.0" fill="none" stroke="#15803d" stroke-width="2" />
+  <text x="280.0" y="141.0" text-anchor="middle" font-size="12" font-weight="600" fill="#111827">condenser</text>
+  <text x="280.0" y="154.0" text-anchor="middle" font-size="10" fill="#6b7280">SimpleHeatExchanger</text>
+  <polygon points="434.0,77.0 434.0,113.0 460.0,95.0" fill="#fee2e2" stroke="#dc2626" stroke-width="2" />
+  <polygon points="486.0,77.0 486.0,113.0 460.0,95.0" fill="#fee2e2" stroke="#dc2626" stroke-width="2" />
+  <text x="460.0" y="141.0" text-anchor="middle" font-size="12" font-weight="600" fill="#111827">valve</text>
+  <text x="460.0" y="154.0" text-anchor="middle" font-size="10" fill="#6b7280">Valve</text>
+  <circle cx="460.0" cy="245.0" r="26" fill="#dcfce7" stroke="#16a34a" stroke-width="2" />
+  <polyline points="442.0,245.0 454.0,233.0 466.0,257.0 478.0,245.0" fill="none" stroke="#15803d" stroke-width="2" />
+  <text x="460.0" y="291.0" text-anchor="middle" font-size="12" font-weight="600" fill="#111827">evaporator</text>
+  <text x="460.0" y="304.0" text-anchor="middle" font-size="10" fill="#6b7280">SimpleHeatExchanger</text>
+  <circle cx="280.0" cy="245.0" r="22" fill="#f3f4f6" stroke="#4b5563" stroke-width="2" stroke-dasharray="5 3" />
+  <text x="280.0" y="291.0" text-anchor="middle" font-size="12" font-weight="600" fill="#111827">cycle</text>
+  <text x="280.0" y="304.0" text-anchor="middle" font-size="10" fill="#6b7280">CycleCloser</text>
+</svg>

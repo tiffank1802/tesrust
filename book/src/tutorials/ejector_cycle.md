@@ -1,35 +1,36 @@
 # Tutoriel 3 : Éjecteurs (`HEM 1D`, `Elbel 0D`, `Keenan/Huang 1D`)
 
-Un **éjecteur** utilise un flux primaire haute pression (*motive*, `in1`) pour entraîner et comprimer un flux secondaire basse pression (*suction*, `in2`) vers une pression intermédiaire (*discharge*, `out1`), sans aucune pièce mobile.
+Ce tutoriel compare les **3 modèles d'éjecteur** intégrés dans `tesrust` sur un même point de fonctionnement en **vapeur d'eau (R718)** : flux moteur à `5 bar / 200 °C`, flux aspiré à `1 bar / 120 °C`, taux d'entraînement \\(w = m_s / m_m = 0.40\\).
 
-## 1. Les 3 modèles intégrés dans `tesrust`
+> Exemple exécutable complet : `cargo run --example book_examples --features coolprop`.
 
-| Modèle | Constructeur | Physique modélisée | Paramètres |
-|---|---|---|---|
-| **HEM 1D** | `Ejector::hem(...)` | Équilibre homogène diphasique, mélange à pression constante (E1–E12) | `eta_nozzle`, `eta_mix`, `eta_diffuser` |
-| **Elbel 0D** | `Ejector::elbel(...)` | Corrélation empirique d'efficacité (Elbel & Hrnjak 2008) en forme produit + garde 2ᵉ loi | `eta` |
-| **Keenan / Huang 1D** | `Ejector::keenan_huang(...)` | Mélange à pression constante + choc normal supersonique ($M_3 \to M_4$) + diffuseur | `eta_nozzle`, `phi_mix`, `eta_diffuser`, `gamma` |
+---
 
-## 2. Comparer les 3 modèles sur un même point de fonctionnement
+## 1. Code Rust complet avec assertions de test
 
 ```rust,noplayground
 use tesrust::components::{CompId, Ejector};
 use tesrust::connections::{ConnId, Connection, ConnectionBase};
 use tesrust::data::FluidComposition;
-use tesrust::fluid::MockFluidBackend;
+use tesrust::fluid::{CoolPropBackend, FluidBackend};
 
 fn main() {
-    let backend = MockFluidBackend::new();
-    let fl = FluidComposition::from_map(&[("water".into(), 1.0)]);
+    let backend = CoolPropBackend::new();
+    let p_m = 500_000.0; // 5 bar (motive)
+    let p_s = 100_000.0; // 1 bar (suction)
+    let h_m = backend.h_pt("water", p_m, 473.15).unwrap(); // 200 °C
+    let h_s = backend.h_pt("water", p_s, 393.15).unwrap(); // 120 °C
+    let w = 0.40;
+    let water = FluidComposition::from_map(&[("water".into(), 1.0)]);
 
     let mut c_m = Connection::new(ConnectionBase::new(ConnId(0), "motive", (CompId(0), "out1".into()), (CompId(2), "in1".into())));
-    c_m.set_m(1.0); c_m.set_p(500_000.0); c_m.set_h(2_800_000.0); c_m.base_mut().fluid = fl.clone();
+    c_m.set_m(1.0); c_m.set_p(p_m); c_m.set_h(h_m); c_m.base_mut().fluid = water.clone();
 
     let mut c_s = Connection::new(ConnectionBase::new(ConnId(1), "suction", (CompId(1), "out1".into()), (CompId(2), "in2".into())));
-    c_s.set_m(0.5); c_s.set_p(100_000.0); c_s.set_h(2_600_000.0); c_s.base_mut().fluid = fl.clone();
+    c_s.set_m(w); c_s.set_p(p_s); c_s.set_h(h_s); c_s.base_mut().fluid = water.clone();
 
     let mut c_o = Connection::new(ConnectionBase::new(ConnId(2), "discharge", (CompId(2), "out1".into()), (CompId(3), "in1".into())));
-    c_o.set_m(1.5); c_o.set_p(200_000.0); c_o.set_h(2_733_333.0); c_o.base_mut().fluid = fl;
+    c_o.set_m(1.0 + w); c_o.set_p(200_000.0); c_o.set_h((h_m + w * h_s) / (1.0 + w)); c_o.base_mut().fluid = water;
 
     let conns = [c_m, c_s, c_o];
 
@@ -41,7 +42,26 @@ fn main() {
         ej.base.inl = vec![ConnId(0), ConnId(1)];
         ej.base.outl = vec![ConnId(2)];
         let pt = ej.operating_point(&conns, &backend).unwrap();
-        println!("{:22} -> p_out = {:7.2} bar | 2nd law ok = {}", ej.model.id(), pt.p_out / 1e5, pt.second_law_ok);
+
+        // Assertions physiques : recompression effective et respect du 2e principe
+        assert!(pt.p_out > p_s && pt.p_out < p_m);
+        assert!(pt.second_law_ok);
     }
 }
 ```
+
+---
+
+## 2. Sortie réelle mesurée (`CoolProp v8.1.0`)
+
+```text
+=== [EX4] Ejector (vapeur d'eau 5 bar / 1 bar, w=0.40) ===
+  hem_constant_pressure   | p_out = 1.504 bar | lift = 1.50x | h_out = 2816.07 kJ/kg | 2nd_law = true
+  elbel_0d                | p_out = 1.846 bar | lift = 1.85x | h_out = 2816.07 kJ/kg | 2nd_law = true
+  keenan_huang_1d         | p_out = 1.438 bar | lift = 1.44x | h_out = 2816.07 kJ/kg | 2nd_law = true
+```
+
+### Interprétation physique
+- Les 3 modèles donnent exactement la même enthalpie de sortie \\(h_{\text{out}} = 2816.07\text{ kJ/kg}\\) (bilan d'énergie adiabatique identique).
+- **HEM 1D** (`1.504 bar`) et **Keenan/Huang 1D** (`1.438 bar`) sont très proches car ils modélisent tous deux le mélange à pression constante \\(p_s\\) avec pertes cinétiques explicites (Keenan/Huang pénalisant en plus le choc normal).
+- **Elbel 0D** (`1.846 bar` pour \\(\eta = 0.25\\)) dépend directement du rendement global \\(\eta\\) calibré expérimentalement.
