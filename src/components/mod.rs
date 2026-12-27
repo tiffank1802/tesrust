@@ -15,6 +15,7 @@ mod combustion;
 mod compressor;
 mod cycle_closer;
 mod displacementmachinery;
+mod ejector;
 mod energy;
 mod heat_exchanger;
 mod nodes;
@@ -37,6 +38,7 @@ pub use cycle_closer::CycleCloser;
 pub use displacementmachinery::{
     DisplacementMachine, PolynomialCompressor, PolynomialCompressorWithCooling,
 };
+pub use ejector::{Ejector, EjectorModelKind, EjectorPoint};
 pub use energy::{
     EnergyBus, EnergyConverter, Generator, HeatBus, HeatSink, HeatSource, Motor, PowerBus,
     PowerSink, PowerSource,

@@ -288,6 +288,8 @@ pub enum EquationKey {
     PowerEqualityConstraint,
     /// Subsystem heat-connector equality.
     HeatEqualityConstraint,
+    /// Ejector pressure / entrainment model residual.
+    EjectorModel,
 }
 
 impl EquationKey {
@@ -354,6 +356,7 @@ impl EquationKey {
             EquationKey::EnthalpyEqualityConstraint => "enthalpy_equality_constraint",
             EquationKey::PowerEqualityConstraint => "power_equality_constraint",
             EquationKey::HeatEqualityConstraint => "heat_equality_constraint",
+            EquationKey::EjectorModel => "ejector_model",
         }
     }
 }
