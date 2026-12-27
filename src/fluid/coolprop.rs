@@ -386,6 +386,10 @@ impl FluidBackend for CoolPropBackend {
         self.props_si("H", "P", p, "Q", q, fluid)
     }
 
+    fn cp_pt(&self, fluid: &str, p: f64, t: f64) -> Result<f64> {
+        self.props_si("cpmass", "P", p, "T", t, fluid)
+    }
+
     fn s_ph(        &self, fluid: &str, p: f64, h: f64) -> Result<f64> {
         self.props_si("S", "P", p, "H", h, fluid)
     }

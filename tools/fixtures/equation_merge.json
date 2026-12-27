@@ -1,0 +1,44 @@
+{
+  "reference": "tespy-0.11.4",
+  "generator": "tools/gen_reference.py",
+  "name": "equation_merge",
+  "description": "Merge: fluid-balance and energy-balance constraint equations.",
+  "type": "equation_unit",
+  "component": {
+    "label": "merge",
+    "type": "Merge"
+  },
+  "connections": [
+    {
+      "label": "in1",
+      "m": 1.0,
+      "p": 300000.0,
+      "h": 800000.0,
+      "fluid": {
+        "water": 1.0
+      }
+    },
+    {
+      "label": "in2",
+      "m": 2.0,
+      "p": 300000.0,
+      "h": 400000.0,
+      "fluid": {
+        "water": 1.0
+      }
+    },
+    {
+      "label": "out",
+      "m": 3.0,
+      "p": 300000.0,
+      "h": 533333.3333,
+      "fluid": {
+        "water": 1.0
+      }
+    }
+  ],
+  "equations": {
+    "fluid_balance": 0.0,
+    "energy_balance_constraints": 0.0
+  }
+}

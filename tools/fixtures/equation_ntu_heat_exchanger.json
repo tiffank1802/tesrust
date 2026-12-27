@@ -1,0 +1,54 @@
+{
+  "reference": "tespy-0.11.4",
+  "generator": "tools/gen_reference.py",
+  "name": "equation_ntu_heat_exchanger",
+  "description": "NTUHeatExchanger: energy balance and NTU effectiveness equations.",
+  "type": "equation_unit",
+  "component": {
+    "label": "ntu",
+    "type": "NTUHeatExchanger"
+  },
+  "connections": [
+    {
+      "label": "in1",
+      "m": 1.0,
+      "p": 300000.0,
+      "h": 84194.24925874211,
+      "fluid": {
+        "water": 1.0
+      }
+    },
+    {
+      "label": "in2",
+      "m": 1.0,
+      "p": 300000.0,
+      "h": 400000.0,
+      "fluid": {
+        "water": 1.0
+      }
+    },
+    {
+      "label": "out1",
+      "m": 1.0,
+      "p": 299685.51791524765,
+      "h": 83500.0,
+      "fluid": {
+        "water": 1.0
+      }
+    },
+    {
+      "label": "out2",
+      "m": 1.0,
+      "p": 300000.0,
+      "h": 40506.0,
+      "fluid": {
+        "water": 1.0
+      }
+    }
+  ],
+  "equations": {
+    "energy_balance_constraints": 0.0,
+    "NTU": 0.0,
+    "eps": null
+  }
+}

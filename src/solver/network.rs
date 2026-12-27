@@ -204,8 +204,7 @@ impl Network {
             }
         }
         // Component variables: free if not given a value.
-        for ci in 0..self.components.len() {
-            let comp = &self.components[ci];
+        for (ci, comp) in self.components.iter().enumerate() {
             for var in comp.comp_vars() {
                 let val = comp.comp_var_value(var);
                 if val.is_nan() {

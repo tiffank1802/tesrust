@@ -1,0 +1,35 @@
+{
+  "reference": "tespy-0.11.4",
+  "generator": "tools/gen_reference.py",
+  "name": "equation_solar_collector",
+  "description": "SolarCollector: solar energy-balance equation at a perturbed state.",
+  "type": "equation_unit",
+  "component": {
+    "label": "sc",
+    "type": "SolarCollector"
+  },
+  "connections": [
+    {
+      "label": "inc",
+      "m": 1.0,
+      "p": 300000.0,
+      "h": 400000.0,
+      "fluid": {
+        "water": 1.0
+      }
+    },
+    {
+      "label": "outg",
+      "m": 1.0,
+      "p": 299685.51791524765,
+      "h": 450000.0,
+      "fluid": {
+        "water": 1.0
+      }
+    }
+  ],
+  "equations": {
+    "solar_energy": 0.0,
+    "Q_loss": null
+  }
+}

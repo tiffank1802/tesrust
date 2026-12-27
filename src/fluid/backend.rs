@@ -68,6 +68,15 @@ pub trait FluidBackend: Send + Sync {
     fn h_pt(&self, fluid: &str, p: f64, t: f64) -> Result<f64>;
     /// Enthalpy from pressure and vapor fraction (quality).
     fn h_pq(&self, fluid: &str, p: f64, q: f64) -> Result<f64>;
+    /// Specific heat capacity at constant pressure from `(p, T)`, J/(kg·K).
+    ///
+    /// Default implementation uses a finite difference of [`FluidBackend::h_pt`];
+    /// backends may override with a direct call.
+    fn cp_pt(&self, fluid: &str, p: f64, t: f64) -> Result<f64> {
+        let h1 = self.h_pt(fluid, p, t)?;
+        let h2 = self.h_pt(fluid, p, t + 1.0)?;
+        Ok(h2 - h1)
+    }
     /// Enthalpy from pressure and specific volume (`(p, v)` → `h`).
     ///
     /// Inverts the specific-volume relation by bisection over `h`, using

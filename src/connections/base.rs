@@ -254,6 +254,15 @@ impl Connection {
         backend.t_ph(fluid, self.base.p, self.base.h).ok()
     }
 
+    /// The connection's temperature (K) from `(p, h)` via the backend.
+    pub fn temperature(&self, backend: &dyn FluidBackend) -> Option<f64> {
+        let fluid = self.base.fluid.fluids.first()?;
+        if self.base.p.is_nan() || self.base.h.is_nan() {
+            return None;
+        }
+        backend.t_ph(fluid, self.base.p, self.base.h).ok().map(|b| b.t)
+    }
+
     /// The display value of a quantity, via the unit system.
     pub fn display(&self, units: &Units, q: crate::units::Quantity) -> f64 {
         let si = match q {

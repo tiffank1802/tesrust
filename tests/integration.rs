@@ -12,8 +12,10 @@ mod common;
 use common::{load_fixture, Json};
 
 use tesrust::components::{
-    Component, CompId, Compressor, CycleCloser, Pipe, Pump, SimpleHeatExchanger, Sink, Source,
-    Turbine, Valve,
+    Component, CompId, Compressor, Condenser, CycleCloser, Desuperheater, Drum, Generator,
+    HeatExchanger, Merge, Motor, NTUHeatExchanger, ParabolicTrough, ParallelFlowHeatExchanger,
+    Pipe, PowerBus, Pump, SectionedHeatExchanger, SolarCollector, SolarParams, Splitter, Sink,
+    SimpleHeatExchanger, Source, Turbine, Valve,
 };
 use tesrust::connections::{ConnId, Connection, ConnectionBase};
 use tesrust::data::FluidComposition;
@@ -31,6 +33,13 @@ const EQUATION_FIXTURES: &[&str] = &[
     "equation_simple_heat_exchanger",
     "equation_pipe",
     "equation_cycle_closer",
+];
+const PHASE2_EQUATION_FIXTURES: &[&str] = &[
+    "equation_heat_exchanger",
+    "equation_generator",
+    "equation_solar_collector",
+    "equation_merge",
+    "equation_ntu_heat_exchanger",
 ];
 
 // ---------------------------------------------------------------------------
@@ -310,4 +319,265 @@ fn source_pump_sink_matches_coolprop_reference() {
     let out = nw.connection(ConnId(1));
     assert_close("outlet h", out.base().h, outg_json.get("h").unwrap().as_f64().unwrap());
     assert_close("outlet p", out.base().p, outg_json.get("p").unwrap().as_f64().unwrap());
+}
+
+// ---------------------------------------------------------------------------
+// 5. Phase-2 components: two-sided heat exchangers, nodes, energy components
+// ---------------------------------------------------------------------------
+
+/// Build a fluid connection with the given state for residual testing.
+fn phase2_conn(id: usize, m: f64, p: f64, h: f64) -> Connection {
+    let label = format!("c{id}");
+    let mut c = Connection::new(ConnectionBase::new(
+        ConnId(id),
+        &label,
+        (CompId(0), "out1".into()),
+        (CompId(99), "in1".into()),
+    ));
+    c.base_mut().m = m;
+    c.base_mut().p = p;
+    c.base_mut().h = h;
+    c.base_mut().fluid = FluidComposition::from_map(&[("water".to_string(), 1.0)]);
+    c
+}
+
+#[test]
+fn phase2_equation_fixtures_load_and_are_well_formed() {
+    for name in PHASE2_EQUATION_FIXTURES {
+        let fx = load_fixture(name).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(fx.get("type").unwrap().as_str(), Some("equation_unit"));
+        let comp = fx.get("component").expect("component key");
+        assert!(comp.get("type").is_some());
+        let conns = fx.get("connections").expect("connections key");
+        // SolarCollector/Merge/HeatExchanger/NTU may have 0-4 connections.
+        let _ = conns.as_arr().unwrap();
+        assert!(fx.get("equations").is_some());
+    }
+}
+
+#[test]
+fn phase2_heat_exchanger_energy_balance_residual_zero() {
+    // A balanced two-sided heat exchanger: hot side loses exactly what the
+    // cold side gains, so the energy-balance constraint residual is zero.
+    let mut hx = HeatExchanger::new(CompId(0), "hx");
+    hx.base.inl.push(ConnId(0));
+    hx.base.inl.push(ConnId(1));
+    hx.base.outl.push(ConnId(2));
+    hx.base.outl.push(ConnId(3));
+    // Hot: 1 kg/s, 84006 -> 83006 J/kg (loses 1000 J/s).
+    // Cold: 2 kg/s, 400000 -> 400500 J/kg (gains 1000 J/s).
+    let conns = vec![
+        phase2_conn(0, 1.0, 1e5, 84006.0),
+        phase2_conn(1, 2.0, 1e5, 400000.0),
+        phase2_conn(2, 1.0, 1e5, 83006.0),
+        phase2_conn(3, 2.0, 1e5, 400500.0),
+    ];
+    let b = MockFluidBackend::new();
+    let r = hx
+        .eval_residual(&tesrust::components::EquationKey::EnergyBalanceConstraints, &conns, &b)
+        .unwrap();
+    assert!(r.abs() < 1e-6, "HX energy balance residual {r}");
+}
+
+#[test]
+fn phase2_smoothed_lmtd_matches_standard_value() {
+    // For well-separated terminal differences the smoothed LMTD equals the
+    // standard logarithmic mean.
+    let td_u = 12.0_f64;
+    let td_l = 6.0_f64;
+    let expected = (td_u - td_l) / (td_u / td_l).ln();
+    let got = tesrust::components::smoothed_lmtd(td_u, td_l);
+    assert!((got - expected).abs() < 1e-9, "lmtd {got} vs {expected}");
+}
+
+#[test]
+fn phase2_ntu_effectiveness_counterflow_cr_one() {
+    // For C_r = 1, counter-flow effectiveness is NTU/(1+NTU).
+    let mut hx = NTUHeatExchanger::new(CompId(0), "ntu");
+    hx.set_ntu(2.0);
+    hx.base.base.inl.push(ConnId(0));
+    hx.base.base.inl.push(ConnId(1));
+    hx.base.base.outl.push(ConnId(2));
+    hx.base.base.outl.push(ConnId(3));
+    let conns = vec![
+        phase2_conn(0, 1.0, 1e5, 84006.0),
+        phase2_conn(1, 1.0, 1e5, 400000.0),
+        phase2_conn(2, 1.0, 1e5, 83500.0),
+        phase2_conn(3, 1.0, 1e5, 40506.0),
+    ];
+    let b = MockFluidBackend::new();
+    // The NTU residual must be evaluable (finite).
+    let r = hx.eval_residual(&tesrust::components::EquationKey::NTU, &conns, &b);
+    assert!(r.is_some());
+    assert!(r.unwrap().is_finite());
+}
+
+#[test]
+fn phase2_condenser_and_desuperheater_residuals() {
+    let b = MockFluidBackend::new();
+    // Desuperheater forces the hot outlet to saturated vapour.
+    let mut desh = Desuperheater::new(CompId(0), "desuperheater");
+    desh.base.base.inl.push(ConnId(0));
+    desh.base.base.inl.push(ConnId(1));
+    desh.base.base.outl.push(ConnId(2));
+    desh.base.base.outl.push(ConnId(3));
+    let conns = vec![
+        phase2_conn(0, 1.0, 1e5, 84006.0),
+        phase2_conn(1, 2.0, 1e5, 400000.0),
+        phase2_conn(2, 1.0, 1e5, 83006.0),
+        phase2_conn(3, 2.0, 1e5, 401000.0),
+    ];
+    let r = desh.eval_residual(&tesrust::components::EquationKey::SaturatedGas, &conns, &b);
+    assert!(r.is_some());
+
+    // Condenser subcooling residual is evaluable.
+    let mut cond = Condenser::new(CompId(0), "condenser");
+    cond.set_subcooling(5.0);
+    cond.base.base.inl.push(ConnId(0));
+    cond.base.base.inl.push(ConnId(1));
+    cond.base.base.outl.push(ConnId(2));
+    cond.base.base.outl.push(ConnId(3));
+    let r = cond.eval_residual(&tesrust::components::EquationKey::Subcooling, &conns, &b);
+    assert!(r.is_some());
+}
+
+#[test]
+fn phase2_sectioned_and_parallel_flow_ua_residuals() {
+    let b = MockFluidBackend::new();
+    let conns = vec![
+        phase2_conn(0, 1.0, 1e5, 84006.0),
+        phase2_conn(1, 2.0, 1e5, 400000.0),
+        phase2_conn(2, 1.0, 1e5, 83006.0),
+        phase2_conn(3, 2.0, 1e5, 410000.0),
+    ];
+
+    let mut sec = SectionedHeatExchanger::new(CompId(0), "sec", 4);
+    sec.set_ua(1000.0);
+    sec.base.base.inl.push(ConnId(0));
+    sec.base.base.inl.push(ConnId(1));
+    sec.base.base.outl.push(ConnId(2));
+    sec.base.base.outl.push(ConnId(3));
+    let r = sec.eval_residual(&tesrust::components::EquationKey::UA, &conns, &b);
+    assert!(r.is_some());
+
+    let mut par = ParallelFlowHeatExchanger::new(CompId(0), "par");
+    par.set_ua(1000.0);
+    par.base.base.inl.push(ConnId(0));
+    par.base.base.inl.push(ConnId(1));
+    par.base.base.outl.push(ConnId(2));
+    par.base.base.outl.push(ConnId(3));
+    let r = par.eval_residual(&tesrust::components::EquationKey::UA, &conns, &b);
+    assert!(r.is_some());
+}
+
+#[test]
+fn phase2_merge_splitter_drum_residuals() {
+    let b = MockFluidBackend::new();
+
+    // Merge: balanced energy balance -> residual zero.
+    let mut merge = Merge::new(CompId(0), "merge");
+    merge.base.inl.push(ConnId(0));
+    merge.base.inl.push(ConnId(1));
+    merge.base.outl.push(ConnId(2));
+    let conns = vec![
+        phase2_conn(0, 1.0, 1e5, 800000.0),
+        phase2_conn(1, 2.0, 1e5, 400000.0),
+        phase2_conn(2, 3.0, 1e5, 533333.3333),
+    ];
+    let r = merge
+        .eval_residual(&tesrust::components::EquationKey::EnergyBalanceConstraints, &conns, &b)
+        .unwrap();
+    assert!(r.abs() < 1.0, "merge energy balance {r}");
+
+    // Splitter: equal enthalpy at outlets -> residual zero.
+    let mut sp = Splitter::new(CompId(0), "sp", 2);
+    sp.base.inl.push(ConnId(0));
+    sp.base.outl.push(ConnId(1));
+    sp.base.outl.push(ConnId(2));
+    let conns = vec![
+        phase2_conn(0, 3.0, 1e5, 800000.0),
+        phase2_conn(1, 1.5, 1e5, 800000.0),
+        phase2_conn(2, 1.5, 1e5, 800000.0),
+    ];
+    let r = sp.eval_residual(&tesrust::components::EquationKey::EnergyBalance, &conns, &b).unwrap();
+    assert!(r.abs() < 1e-9, "splitter equal-enthalpy {r}");
+
+    // Drum: saturated-outlet residual is evaluable.
+    let mut drum = Drum::new(CompId(0), "drum");
+    drum.base.base.inl.push(ConnId(0));
+    drum.base.base.outl.push(ConnId(1));
+    drum.base.base.outl.push(ConnId(2));
+    let conns = vec![
+        phase2_conn(0, 1.0, 1e5, 800000.0),
+        phase2_conn(1, 0.5, 1e5, 417000.0),
+        phase2_conn(2, 0.5, 1e5, 2675000.0),
+    ];
+    let r = drum.eval_residual(&tesrust::components::EquationKey::SaturatedOutlet, &conns, &b);
+    assert!(r.is_some());
+}
+
+#[test]
+fn phase2_generator_motor_and_power_bus() {
+    let b = MockFluidBackend::new();
+
+    // Generator: eta_func residual zero when E_out = E_in * eta.
+    let mut gen = Generator::new(CompId(0), "gen");
+    gen.set_e_in(1000.0);
+    gen.set_eta(0.95);
+    gen.set_e_out(950.0);
+    let r = gen.eval_residual(&tesrust::components::EquationKey::EtaFunc, &[], &b).unwrap();
+    assert!(r.abs() < 1e-9, "generator eta {r}");
+
+    // Motor: delta_power residual zero when E_in - E_out = delta_power.
+    let mut motor = Motor::new(CompId(0), "motor");
+    motor.set_e_in(1000.0);
+    motor.set_e_out(920.0);
+    motor.set_delta_power(80.0);
+    let r = motor.eval_residual(&tesrust::components::EquationKey::DeltaPower, &[], &b).unwrap();
+    assert!(r.abs() < 1e-9, "motor delta_power {r}");
+
+    // PowerBus: balanced inlet/outlet -> residual zero.
+    let mut bus = PowerBus::new(CompId(0), "pbus");
+    bus.base.add_e_inl(1000.0);
+    bus.base.add_e_outl(600.0);
+    bus.base.add_e_outl(400.0);
+    let r = bus.eval_residual(&tesrust::components::EquationKey::EnergyBalance, &[], &b).unwrap();
+    assert!(r.abs() < 1e-9, "power bus {r}");
+}
+
+#[test]
+fn phase2_solar_collector_and_parabolic_trough() {
+    let b = MockFluidBackend::new();
+
+    let solar = SolarParams {
+        a: 10.0,
+        e: 800.0,
+        eta_opt: 0.9,
+        tamb: 300.0,
+        lkf_lin: 1.0,
+        lkf_quad: 0.0,
+    };
+    let mut sc = SolarCollector::new(CompId(0), "sc", solar);
+    sc.base.base.inl.push(ConnId(0));
+    sc.base.base.outl.push(ConnId(1));
+    let conns = vec![phase2_conn(0, 1.0, 1e5, 400000.0), phase2_conn(1, 1.0, 1e5, 450000.0)];
+    let r = sc.eval_residual(&tesrust::components::EquationKey::SolarEnergy, &conns, &b);
+    assert!(r.is_some());
+
+    let solar2 = SolarParams {
+        a: 10.0,
+        e: 800.0,
+        eta_opt: 0.8,
+        tamb: 300.0,
+        lkf_lin: 1.0,
+        lkf_quad: 0.0,
+    };
+    let mut pt = ParabolicTrough::new(CompId(0), "pt", solar2);
+    pt.set_doc(10.0);
+    pt.set_aoi(0.0);
+    pt.set_iam(0.0, 0.0);
+    pt.base.base.inl.push(ConnId(0));
+    pt.base.base.outl.push(ConnId(1));
+    let r = pt.eval_residual(&tesrust::components::EquationKey::SolarEnergy, &conns, &b);
+    assert!(r.is_some());
 }

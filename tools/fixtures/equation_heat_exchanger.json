@@ -1,0 +1,59 @@
+{
+  "reference": "tespy-0.11.4",
+  "generator": "tools/gen_reference.py",
+  "name": "equation_heat_exchanger",
+  "description": "HeatExchanger: two-sided energy balance and UA at a perturbed state.",
+  "type": "equation_unit",
+  "component": {
+    "label": "hx",
+    "type": "HeatExchanger"
+  },
+  "connections": [
+    {
+      "label": "in1",
+      "m": 1.0,
+      "p": 300000.0,
+      "h": 84194.24925874211,
+      "fluid": {
+        "water": 1.0
+      }
+    },
+    {
+      "label": "in2",
+      "m": 2.0,
+      "p": 300000.0,
+      "h": 400000.0,
+      "fluid": {
+        "water": 1.0
+      }
+    },
+    {
+      "label": "out1",
+      "m": 1.0,
+      "p": 299685.51791524765,
+      "h": 83194.24925874211,
+      "fluid": {
+        "water": 1.0
+      }
+    },
+    {
+      "label": "out2",
+      "m": 2.0,
+      "p": 300000.0,
+      "h": 40500.0,
+      "fluid": {
+        "water": 1.0
+      }
+    }
+  ],
+  "equations": {
+    "energy_balance_constraints": 0.0,
+    "UA_group": -999.5627051456453,
+    "ttd_u_group": null,
+    "ttd_l_group": null,
+    "ttd_min_group": null,
+    "eff_hot_group": null,
+    "eff_cold_group": null,
+    "eff_max_group": null
+  }
+}

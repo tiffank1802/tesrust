@@ -185,6 +185,55 @@ pub enum EquationKey {
     FlowChar,
     /// Hydraulic-head equation.
     HydraulicHead,
+    /// Two-sided heat-exchanger energy balance:
+    /// `m_in1·(h_out1-h_in1) + m_in2·(h_out2-h_in2) = 0`.
+    EnergyBalanceConstraints,
+    /// Heat-transfer coefficient × area: `m_in1·(h_out1-h_in1) + UA·lmtd = 0`.
+    UA,
+    /// Offdesign UA from a characteristic: `Q + UA_design·f·lmtd = 0`.
+    UAChar,
+    /// Upper terminal temperature difference: `ttd_u - (T_in1 - T_out2)`.
+    TtdU,
+    /// Lower terminal temperature difference: `ttd_l - (T_out1 - T_in2)`.
+    TtdL,
+    /// Minimum terminal temperature difference: `ttd_min - min(ttd_l, ttd_u)`.
+    TtdMin,
+    /// Hot-side effectiveness: `eff_hot - Δh_hot/Δh_max`.
+    EffHot,
+    /// Cold-side effectiveness: `eff_cold - Δh_cold/Δh_max`.
+    EffCold,
+    /// Maximum effectiveness: `eff_max - Δh_max/Δh_max`.
+    EffMax,
+    /// NTU heat-exchanger: `Q + ε·C_min·(T_in1 - T_in2)`.
+    NTU,
+    /// Effectiveness (NTU method): `eps - f(NTU, C_r)`.
+    Eps,
+    /// Desuperheater: forces hot-side outlet to saturated vapour.
+    SaturatedGas,
+    /// Condenser subcooling.
+    Subcooling,
+    /// Darcy pressure-drop equation.
+    Darcy,
+    /// Hazen–Williams pressure-drop equation.
+    HazenWilliams,
+    /// Solar collector energy balance `Q - (E·A·eta_opt - Q_loss)`.
+    SolarEnergy,
+    /// Solar collector heat-loss equation.
+    QLoss,
+    /// Energy-converter efficiency: `E_in·eta - E_out`.
+    EtaFunc,
+    /// Energy-converter power difference: `E_in - E_out - delta_power`.
+    DeltaPower,
+    /// Power/heat connector balance: `±E + m·(h_out - h_in)`.
+    EnergyConnectorBalance,
+    /// Droplet/equilibrium separator saturated outlet.
+    SaturatedOutlet,
+    /// Equilibrium-separator outlet-state equation.
+    OutletState,
+    /// Pressure equality (structure matrix, e.g. cycle closer / nodes).
+    PressureEquality,
+    /// Node fluid balance: `Σ m_in·x_in - m_out·x_out` per fluid.
+    FluidBalance,
 }
 
 impl EquationKey {
@@ -200,6 +249,30 @@ impl EquationKey {
             EquationKey::EtaSChar => "eta_s_char",
             EquationKey::FlowChar => "flow_char",
             EquationKey::HydraulicHead => "head",
+            EquationKey::EnergyBalanceConstraints => "energy_balance_constraints",
+            EquationKey::UA => "UA",
+            EquationKey::UAChar => "UA_char",
+            EquationKey::TtdU => "ttd_u",
+            EquationKey::TtdL => "ttd_l",
+            EquationKey::TtdMin => "ttd_min",
+            EquationKey::EffHot => "eff_hot",
+            EquationKey::EffCold => "eff_cold",
+            EquationKey::EffMax => "eff_max",
+            EquationKey::NTU => "NTU",
+            EquationKey::Eps => "eps",
+            EquationKey::SaturatedGas => "saturated_gas",
+            EquationKey::Subcooling => "subcooling",
+            EquationKey::Darcy => "darcy",
+            EquationKey::HazenWilliams => "hazen_williams",
+            EquationKey::SolarEnergy => "solar_energy",
+            EquationKey::QLoss => "Q_loss",
+            EquationKey::EtaFunc => "eta",
+            EquationKey::DeltaPower => "delta_power",
+            EquationKey::EnergyConnectorBalance => "energy_connector_balance",
+            EquationKey::SaturatedOutlet => "saturated_outlet",
+            EquationKey::OutletState => "outlet_state",
+            EquationKey::PressureEquality => "pressure_equality",
+            EquationKey::FluidBalance => "fluid_balance",
         }
     }
 }

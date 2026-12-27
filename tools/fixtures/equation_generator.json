@@ -1,0 +1,16 @@
+{
+  "reference": "tespy-0.11.4",
+  "generator": "tools/gen_reference.py",
+  "name": "equation_generator",
+  "description": "Generator: efficiency and power-delta equations at a perturbed state.",
+  "type": "equation_unit",
+  "component": {
+    "label": "gen",
+    "type": "Generator"
+  },
+  "connections": [],
+  "equations": {
+    "eta": 0.0,
+    "delta_power": 0.0
+  }
+}
