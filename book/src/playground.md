@@ -67,7 +67,7 @@ Modifie directement le réseau ci-dessous (composants, connexions, pressions, te
 (async () => {
   const statusEl = document.getElementById('wasm-status');
   try {
-    const resp = await fetch('./tesrust.wasm?v=4', { cache: 'no-store' });
+    const resp = await fetch('./tesrust.wasm?v=5', { cache: 'no-store' });
     const bytes = await resp.arrayBuffer();
     const { instance } = await WebAssembly.instantiate(bytes, {});
     const exp = instance.exports;
