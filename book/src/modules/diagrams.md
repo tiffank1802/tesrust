@@ -16,7 +16,7 @@
 
 ---
 
-## 2. Exemple complet
+## 2. Exemple complet (exports natifs pur Rust)
 
 ```rust,noplayground
 // Après nw.solve("design")
@@ -25,3 +25,18 @@ nw.export_ph_svg("cycle_ph.svg").unwrap();
 nw.export_ts_svg("cycle_ts.svg").unwrap();
 println!("{}", nw.to_mermaid());
 ```
+
+---
+
+## 3. Qualité publication avec **FluProDia** (`tools/plot_fluprodia.py`)
+
+Pour obtenir des diagrammes **scientifiques et industriels complets** identiques à ceux de TESPy (isobares, isothermes, isentropes, iso-titres et courbes en cloche sur toute la carte du fluide), `tesrust` fournit le script passerelle **`tools/plot_fluprodia.py`** qui consomme directement l'export JSON de `tesrust` (`save_json`) ou une fixture TESPy :
+
+```bash
+# Avec uv (installe fluprodia, matplotlib et CoolProp à la volée)
+uv run --with fluprodia --with matplotlib --with CoolProp \
+  python3 tools/plot_fluprodia.py tools/fixtures/vc_design.json \
+  --fluid R134a --out-dir book/src/assets --prefix vc
+```
+
+Le script génère automatiquement `vc_ph.svg` et `vc_ts.svg` via `fluprodia.FluidPropertyDiagram` en superposant les points d'état résolus par `tesrust`.
