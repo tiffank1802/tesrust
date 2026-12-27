@@ -1,5 +1,5 @@
 [book]
-title = "tesrust — Guide & Exemples"
+title = "tesrust — Guide & Tutoriels Interactifs"
 authors = ["tesrust contributors"]
 language = "fr"
 src = "src"
@@ -8,3 +8,9 @@ src = "src"
 git-repository-url = "https://github.com/tiffank1802/tesrust"
 default-theme = "navy"
 preferred-dark-theme = "navy"
+
+[output.html.playground]
+editable = true
+runnable = true
+line-numbers = true
+copyable = true

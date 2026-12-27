@@ -144,6 +144,132 @@ impl Network {
             .map_err(|e| TESPyError::Network(format!("write ts svg: {e}")))
     }
 
+    /// Render a P&ID-style circuit diagram in pure SVG using dedicated
+    /// engineering symbols for each component type (Compressor, Turbine, Pump,
+    /// Valve, HeatExchanger, Ejector, CycleCloser, etc.) and routed pipes with
+    /// `(p, h)` state badges.
+    pub fn to_circuit_svg(&self) -> String {
+        let n = self.components.len();
+        if n == 0 {
+            return "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 80\"></svg>\n"
+                .to_string();
+        }
+
+        // Detect closed loop (presence of CycleCloser or backward edge) to
+        // choose between a 2-row rectangular loop layout and a linear chain.
+        let is_loop = self.components.iter().any(|c| c.kind() == "CycleCloser");
+        let (w, h, positions): (f64, f64, Vec<(f64, f64)>) = if is_loop && n >= 4 {
+            let top_count = n.div_ceil(2);
+            let bot_count = n - top_count;
+            let cols = top_count.max(bot_count).max(2);
+            let spacing_x = 180.0;
+            let w = (cols as f64) * spacing_x + 120.0;
+            let h = 340.0;
+            let mut pos = Vec::with_capacity(n);
+            for i in 0..n {
+                if i < top_count {
+                    pos.push((100.0 + (i as f64) * spacing_x, 95.0));
+                } else {
+                    let j = i - top_count;
+                    let col = (top_count - 1).saturating_sub(j);
+                    pos.push((100.0 + (col as f64) * spacing_x, 245.0));
+                }
+            }
+            (w, h, pos)
+        } else {
+            let spacing_x = 180.0;
+            let w = (n as f64) * spacing_x + 80.0;
+            let h = 210.0;
+            let pos = (0..n)
+                .map(|i| (100.0 + (i as f64) * spacing_x, 105.0))
+                .collect();
+            (w, h, pos)
+        };
+
+        let mut out = String::new();
+        let _ = writeln!(
+            out,
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {w:.0} {h:.0}\" font-family=\"system-ui, sans-serif\">"
+        );
+        let _ = writeln!(
+            out,
+            "  <defs><marker id=\"arrow\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M0,1 L10,5 L0,9 z\" fill=\"#2563eb\" /></marker></defs>"
+        );
+        let _ = writeln!(out, "  <rect width=\"{w:.0}\" height=\"{h:.0}\" fill=\"#ffffff\" />");
+
+        // 1. Draw routed pipes between component ports.
+        for conn in &self.connections {
+            let b = conn.base();
+            let (Some(&(x1, y1)), Some(&(x2, y2))) =
+                (positions.get(b.source.0 .0), positions.get(b.target.0 .0))
+            else {
+                continue;
+            };
+            let (sx, sy, tx, ty) = if (y1 - y2).abs() < 1.0 {
+                if x2 >= x1 {
+                    (x1 + 34.0, y1, x2 - 34.0, y2)
+                } else {
+                    (x1 - 34.0, y1, x2 + 34.0, y2)
+                }
+            } else if y2 > y1 {
+                (x1, y1 + 32.0, x2, y2 - 32.0)
+            } else {
+                (x1, y1 - 32.0, x2, y2 + 32.0)
+            };
+            let mx = 0.5 * (sx + tx);
+            let my = 0.5 * (sy + ty);
+            let _ = writeln!(
+                out,
+                "  <path d=\"M {sx:.1} {sy:.1} L {tx:.1} {ty:.1}\" stroke=\"#2563eb\" stroke-width=\"2.4\" fill=\"none\" marker-end=\"url(#arrow)\" />"
+            );
+
+            // Connection state pill badge
+            let mut badge = b.label.clone();
+            if b.p.is_finite() {
+                let _ = write!(badge, " {:.1}b", b.p / 1e5);
+            }
+            let bw = (badge.len() as f64) * 6.8 + 12.0;
+            let _ = writeln!(
+                out,
+                "  <rect x=\"{:.1}\" y=\"{:.1}\" width=\"{bw:.1}\" height=\"18\" rx=\"9\" fill=\"#eff6ff\" stroke=\"#93c5fd\" />",
+                mx - bw / 2.0,
+                my - 22.0
+            );
+            let _ = writeln!(
+                out,
+                "  <text x=\"{mx:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-size=\"11\" font-weight=\"600\" fill=\"#1d4ed8\">{badge}</text>",
+                my - 9.0
+            );
+        }
+
+        // 2. Draw ISO P&ID component symbols.
+        for (i, comp) in self.components.iter().enumerate() {
+            let (cx, cy) = positions[i];
+            let kind = comp.kind();
+            let label = &comp.base().label;
+            out.push_str(&component_symbol_svg(kind, cx, cy));
+            let _ = writeln!(
+                out,
+                "  <text x=\"{cx:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"600\" fill=\"#111827\">{label}</text>",
+                cy + 46.0
+            );
+            let _ = writeln!(
+                out,
+                "  <text x=\"{cx:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-size=\"10\" fill=\"#6b7280\">{kind}</text>",
+                cy + 59.0
+            );
+        }
+
+        out.push_str("</svg>\n");
+        out
+    }
+
+    /// Write the P&ID circuit SVG diagram to `path`.
+    pub fn export_circuit_svg<P: AsRef<Path>>(&self, path: P) -> Result<()> {
+        std::fs::write(path.as_ref(), self.to_circuit_svg())
+            .map_err(|e| TESPyError::Network(format!("write circuit svg: {e}")))
+    }
+
     fn primary_fluid(&self) -> Option<&str> {
         self.connections
             .iter()
@@ -301,6 +427,74 @@ fn render_xy_svg(
     );
     out.push_str("</svg>\n");
     out
+}
+
+fn component_symbol_svg(kind: &str, cx: f64, cy: f64) -> String {
+    match kind {
+        // Converging trapezoid (Compressor)
+        "Compressor" | "TurboCompressor" | "PolynomialCompressor" | "DisplacementMachine" => {
+            format!(
+                "  <polygon points=\"{:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1}\" fill=\"#fef3c7\" stroke=\"#d97706\" stroke-width=\"2\" />\n",
+                cx - 28.0, cy - 26.0, cx + 28.0, cy - 14.0, cx + 28.0, cy + 14.0, cx - 28.0, cy + 26.0
+            )
+        }
+        // Diverging trapezoid (Turbine)
+        "Turbine" | "SteamTurbine" => {
+            format!(
+                "  <polygon points=\"{:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1}\" fill=\"#ede9fe\" stroke=\"#7c3aed\" stroke-width=\"2\" />\n",
+                cx - 28.0, cy - 14.0, cx + 28.0, cy - 26.0, cx + 28.0, cy + 26.0, cx - 28.0, cy + 14.0
+            )
+        }
+        // Circle + triangle (Pump)
+        "Pump" => {
+            format!(
+                "  <circle cx=\"{cx:.1}\" cy=\"{cy:.1}\" r=\"26\" fill=\"#dbeafe\" stroke=\"#2563eb\" stroke-width=\"2\" />\n  <polygon points=\"{:.1},{:.1} {:.1},{:.1} {:.1},{:.1}\" fill=\"#2563eb\" />\n",
+                cx - 10.0, cy - 12.0, cx + 16.0, cy, cx - 10.0, cy + 12.0
+            )
+        }
+        // Bowtie (Valve)
+        "Valve" => {
+            format!(
+                "  <polygon points=\"{:.1},{:.1} {:.1},{:.1} {cx:.1},{cy:.1}\" fill=\"#fee2e2\" stroke=\"#dc2626\" stroke-width=\"2\" />\n  <polygon points=\"{:.1},{:.1} {:.1},{:.1} {cx:.1},{cy:.1}\" fill=\"#fee2e2\" stroke=\"#dc2626\" stroke-width=\"2\" />\n",
+                cx - 26.0, cy - 18.0, cx - 26.0, cy + 18.0, cx + 26.0, cy - 18.0, cx + 26.0, cy + 18.0
+            )
+        }
+        // Circle + zigzag coil (Heat Exchangers)
+        "SimpleHeatExchanger"
+        | "HeatExchanger"
+        | "Condenser"
+        | "Desuperheater"
+        | "NTUHeatExchanger"
+        | "SectionedHeatExchanger"
+        | "MovingBoundaryHeatExchanger"
+        | "ParallelFlowHeatExchanger" => {
+            format!(
+                "  <circle cx=\"{cx:.1}\" cy=\"{cy:.1}\" r=\"26\" fill=\"#dcfce7\" stroke=\"#16a34a\" stroke-width=\"2\" />\n  <polyline points=\"{:.1},{cy:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{cy:.1}\" fill=\"none\" stroke=\"#15803d\" stroke-width=\"2\" />\n",
+                cx - 18.0, cx - 6.0, cy - 12.0, cx + 6.0, cy + 12.0, cx + 18.0
+            )
+        }
+        // Venturi nozzle + diffuser (Ejector)
+        "Ejector" => {
+            format!(
+                "  <polygon points=\"{:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1}\" fill=\"#fce7f3\" stroke=\"#db2777\" stroke-width=\"2\" />\n",
+                cx - 30.0, cy - 20.0, cx - 4.0, cy - 8.0, cx + 30.0, cy - 20.0,
+                cx + 30.0, cy + 20.0, cx - 4.0, cy + 8.0, cx - 30.0, cy + 20.0
+            )
+        }
+        // Dashed loop circle (CycleCloser)
+        "CycleCloser" => {
+            format!(
+                "  <circle cx=\"{cx:.1}\" cy=\"{cy:.1}\" r=\"22\" fill=\"#f3f4f6\" stroke=\"#4b5563\" stroke-width=\"2\" stroke-dasharray=\"5 3\" />\n"
+            )
+        }
+        // Default rounded box (Source, Sink, Nodes, Reactors, etc.)
+        _ => {
+            format!(
+                "  <rect x=\"{:.1}\" y=\"{:.1}\" width=\"56\" height=\"44\" rx=\"8\" fill=\"#f9fafb\" stroke=\"#4b5563\" stroke-width=\"2\" />\n",
+                cx - 28.0, cy - 22.0
+            )
+        }
+    }
 }
 
 fn sanitize_id(s: &str) -> String {
