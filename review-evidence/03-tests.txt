@@ -1,0 +1,267 @@
+=== Environment ===
+rustc 1.100.1 (20ddd0171 2026-11-25)
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+Darwin MacBook-Air-tongue.local 27.2.0 Darwin Kernel Version 27.2.0: Wed Oct 14 23:47:07 PDT 2026; root:xnu-13432.41.4~25/RELEASE_ARM64_T8132 arm64
+
+$ cargo test
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.11s
+     Running unittests src/lib.rs (target/debug/build/tesrust/fc9d72526fca087d/out/tesrust-fc9d72526fca087d)
+
+running 161 tests
+test characteristics::line::tests::searchsorted_left_matches_numpy ... ok
+test characteristics::line::tests::length_mismatch_errors ... ok
+test characteristics::line::tests::nan_input_raises ... ok
+test characteristics::line::tests::extrapolate_below_range ... ok
+test characteristics::line::tests::interpolation_between_points ... ok
+test characteristics::line::tests::extrapolate_above_range ... ok
+test characteristics::line::tests::clamp_below_range ... ok
+test characteristics::map::tests::shape_mismatch_errors ... ok
+test characteristics::defaults::tests::default_pump_and_turbine_curves_hit_design_point ... ok
+test characteristics::map::tests::clamp_out_of_range ... ok
+test characteristics::map::tests::bilinear_interpolation ... ok
+test characteristics::map::tests::nan_raises ... ok
+test components::basics::tests::source_has_no_equations ... ok
+test components::combustion::tests::parse_water_formula ... ok
+test components::combustion::tests::parse_methane_formula ... ok
+test components::basics::tests::sink_has_no_equations ... ok
+test components::displacementmachinery::tests::displacement_calc_h2 ... ok
+test components::displacementmachinery::tests::polynomial_compressor_eta_vol_group ... ok
+test components::compressor::tests::pressure_ratio_residual ... ok
+test components::compressor::tests::eta_s_residual_form ... ok
+test components::combustion::tests::combustion_mass_flow_residual ... ok
+test components::cycle_closer::tests::cycle_closer_equalities ... ok
+test components::displacementmachinery::tests::polynomial_compressor_energy_balance_group ... ok
+test components::ejector::tests::literature_benchmark_elbel_2008_co2 ... ignored, TODO: verify exact experimental numbers from Elbel & Hrnjak (2008), Int. J. Refrigeration 31(3), 411-422 (CO2)
+test components::ejector::tests::literature_benchmark_huang_1999_r141b ... ignored, TODO: verify exact experimental numbers from Huang et al. (1999), Int. J. Refrigeration 22(5), 354-364 (R141b)
+test components::ejector::tests::all_three_ejector_models_produce_valid_pressure_lift ... ok
+test components::combustion::tests::combustion_stoichiometry_evaluates ... ok
+test components::energy::tests::generator_eta_func ... ok
+test components::energy::tests::generator_delta_power ... ok
+test components::energy::tests::power_bus_energy_balance ... ok
+test components::ejector::tests::validation_residual_scaling_and_fluid_identity_checks ... ok
+test components::heat_exchanger::tests::smoothed_lmtd_equal_differences ... ok
+test components::heat_exchanger::tests::smoothed_lmtd_standard_region ... ok
+test components::heat_exchanger::tests::energy_balance_constraints_residual ... ok
+test components::heat_exchanger::tests::ua_residual_form ... ok
+test components::ejector::tests::real_fluid_sound_speed_mach_and_quality_diagnostics ... ok
+test components::ntu_heat_exchanger::tests::counterflow_effectiveness_cr_one ... ok
+test components::ntu_heat_exchanger::tests::counterflow_effectiveness_cr_zero ... ok
+test components::ntu_heat_exchanger::tests::ntu_residual_evaluates ... ok
+test components::pipe::tests::pipe_energy_balance_and_darcy_zeta ... ok
+test components::nodes::tests::splitter_mass_balance ... ok
+test components::ejector::tests::secondary_velocity_and_mixing_pressure_reduce_to_baseline_and_accelerate_suction ... ok
+test components::pump::tests::energy_balance_residual ... ok
+test components::pump::tests::isentropic_efficiency_residual_form ... ok
+test components::ejector::tests::worked_example_r718_120c_5c_matches_spec_and_entropy_generation ... ok
+test components::pump::tests::mass_flow_residual_zero_when_equal ... ok
+test components::reactors::tests::fuel_cell_calc_p_evaluates ... ok
+test components::reactors::tests::water_electrolyzer_eta_residual ... ok
+test components::nodes::tests::merge_energy_balance ... ok
+test components::nodes::tests::drum_saturated_outlet ... ok
+test components::simple_heat_exchanger::tests::hx_energy_balance_and_pressure_ratio ... ok
+test components::solar::tests::parabolic_trough_energy_residual ... ok
+test components::solar::tests::solar_collector_energy_residual ... ok
+test components::sorption::tests::desorber_balanced_libr_h2o_residuals_are_zero ... ok
+test components::sorption::tests::absorber_balanced_libr_h2o_residuals_are_zero ... ok
+test components::sorption::tests::libr_h2o_p_sat_t_sat_xi_round_trips ... ok
+test components::sorption::tests::libr_h2o_physical_benchmarks_absorber_and_desorber ... ok
+test components::sectioned::tests::lmtd_per_section_counterflow ... ok
+test components::sectioned::tests::sectioned_ua_residual_evaluates ... ok
+test components::sorption::tests::libr_h2o_pure_water_limit_matches_if97 ... ok
+test components::turbine::tests::turbine_pressure_ratio_and_eta_s ... ok
+test components::turbomachinery::tests::steam_turbine_eta_s_wet_and_cone_evaluate ... ok
+test components::user_defined::tests::user_defined_variable_new ... ok
+test components::ejector::tests::keenan_huang_uses_real_fluid_sound_speed_kappa_and_sarevski_diffuser ... ok
+test components::turbomachinery::tests::turbo_compressor_char_map_evaluates ... ok
+test components::user_defined::tests::user_defined_equation_residual_and_dependents ... ok
+test components::valve::tests::valve_enthalpy_and_pressure_ratio ... ok
+test connections::base::tests::calc_results_populates_derived_properties ... ok
+test connections::base::tests::new_connection_has_nan_unknowns ... ok
+test connections::base::tests::set_specs_mark_specified ... ok
+test connections::humidair::tests::display_reads_base ... ok
+test connections::humidair::tests::resolve_mass_flows_from_humidity_ratio ... ok
+test connections::power_connection::tests::power_connection_set_e ... ok
+test connections::power_connection::tests::heat_connection_set_e ... ok
+test connections::power_connection::tests::ref_resolves_value ... ok
+test connections::power_connection::tests::ref_skips_non_finite ... ok
+test connections::power_connection::tests::ref_with_quantity_sets_quantity_and_resolves ... ok
+test data::composition::tests::empty_composition ... ok
+test data::composition::tests::from_map_and_lookup ... ok
+test data::property::tests::component_properties_insert_get ... ok
+test data::property::tests::fluid_properties_default ... ok
+test data::simple::tests::set_holds_value ... ok
+test data::simple::tests::unset_has_no_value ... ok
+test error::tests::error_display_includes_category ... ok
+test error::tests::result_alias_works ... ok
+test components::sorption::tests::network_solve_absorber_with_equilibrium_t_out ... ok
+test components::sorption::tests::network_solve_desorber_with_equilibrium_t_out ... ok
+test exergy::tests::if97_thermal_plus_mechanical_equals_physical_exergy ... ok
+test exergy::tests::source_pump_sink_exergy_flows_and_destruction ... ok
+test exergy::tests::fuel_cell_electrolyzer_cycle_closer_and_sub_ambient_compressor ... ok
+test exergy::tests::simple_heat_exchanger_carnot_thermal_exergy_heating_and_cooling ... ok
+test components::ejector::tests::r718_datacenter_envelope_10c_35c_all_models ... ok
+test diagrams::tests::mermaid_dot_and_svg_diagrams_render ... ok
+test fluid::if97::tests::backend_t_ph_roundtrip_and_aliases ... ok
+test exergy::tests::heat_exchanger_above_ambient_below_ambient_and_crossing_t0 ... ok
+test exergy::tests::valve_is_dissipative_with_zero_efficiency ... ok
+test fluid::if97::tests::isentropic_pump_work_positive ... ok
+test exergy::tests::chemical_exergy_fuels_and_ideal_gas_mixing_entropy ... ok
+test fluid::if97::tests::region1_official_verification_points ... ok
+test fluid::if97::tests::isentropic_steam_turbine_expansion_to_wet_steam ... ok
+test fluid::if97::tests::region4_official_verification_points ... ok
+test fitting::tests::fits_two_parameter_quadratic_model ... ok
+test fluid::if97::tests::unsupported_fluid_returns_err ... ok
+test fluid::if97::tests::region2_official_verification_points ... ok
+test fluid::incompressible::tests::register_custom_fluid ... ok
+test fluid::incompressible::tests::builtin_fluids_h_pt_and_t_ph_roundtrip ... ok
+test fluid::incompressible::tests::incompressible_isentropic_pump_work ... ok
+test fluid::incompressible::tests::rho_and_viscosity_sane ... ok
+test fluid::incompressible::tests::unsupported_fluid_returns_err ... ok
+test fluid::mock::tests::backend_name_is_mock ... ok
+test fluid::mock::tests::enthalpy_inverts_temperature ... ok
+test fluid::mock::tests::isentropic_compression_raises_temperature ... ok
+test fluid::mock::tests::register_custom_fluid ... ok
+test fluid::mock::tests::mixture_enthalpy_mass_weighted ... ok
+test fluid::mock::tests::t_ph_returns_consistent_bundle ... ok
+test fluid::properties::tests::defaults_present ... ok
+test fluid::mock::tests::unsupported_fluid_returns_err ... ok
+test fluid::properties::tests::forced_gas_flags ... ok
+test fluid::properties::tests::register_replaces ... ok
+test exergy::tests::turbine_and_pump_fuel_product_on_if97 ... ok
+test io::tests::json_round_trip_numbers_and_strings ... ok
+test io::tests::export_and_import_preserve_explicit_backend ... ok
+test optimization::tests::evaluate_returns_fitness_and_constraints ... ok
+test io::tests::port_schema_covers_all_required_classes ... ok
+test io::tests::network_export_and_reimport ... ok
+test io::tests::roundtrip_heat_connection_ha_connection_and_ejector_models ... ok
+test solver::decompose::tests::block_driver_solves_linear_block ... ok
+test solver::decompose::tests::dm_decomposes_two_disconnected_pumps ... ok
+test solver::decompose::tests::dm_lower_triangular_two_square_blocks ... ok
+test solver::decompose::tests::dm_single_connected_block ... ok
+test exergy::tests::combustion_chamber_and_merge_and_energy_converters ... ok
+test solver::network::tests::if97_network_rejects_unsupported_fluid_with_error ... ok
+test solver::network::tests::solve_source_pump_sink_converges ... ok
+test solver::network::tests::structure_graph_covers_vc_cycle ... ok
+test solver::newton::tests::newton_converges_quadratic ... ok
+test solver::newton::tests::newton_linear_system ... ok
+test solver::newton::tests::newton_mixed_scale_system ... ok
+test solver::newton::tests::newton_non_square_residual_returns_singular ... ok
+test solver::newton::tests::newton_singular_jacobian_rescued_by_lm ... ok
+test solver::newton::tests::solve_linear_identity ... ok
+test solver::sparse::tests::newton_solve_with_jac_nonlinear_coupled ... ok
+test solver::sparse::tests::solve_sparse_tridiagonal_10x10 ... ok
+test solver::sparse::tests::sparse_from_dense_to_dense_nnz_and_matvec ... ok
+test solver::structure::tests::graph_builds_for_pump ... ok
+test io::tests::all_component_classes_roundtrip ... ok
+test sweep::tests::sweep_2d_preserves_grid_shape_order_and_rebuilds_on_failure ... ok
+test components::ejector::tests::limiting_cases_and_monotonicity_in_w ... ok
+test optimization::tests::optimize_bounded_finds_constrained_quadratic_minimum ... ok
+test units::quantities::tests::quantity_names_are_stable ... ok
+test units::tests::default_units_match_tespy ... ok
+test units::tests::factor_and_string_agree ... ok
+test units::tests::si_conversion_roundtrip ... ok
+test sweep::tests::sweep_rebuilds_after_failed_point_and_preserves_order ... ok
+test optimization::tests::optimize_bounded_finds_constrained_rosenbrock_minimum ... ok
+test sweep::tests::warm_start_updates_swept_temperature_accurately ... ok
+test optimization::tests::optimize_bounded_handles_constrained_maximization_and_determinism ... ok
+test optimization::tests::optimize_bounded_finds_active_boundary_rosenbrock_minimum ... ok
+test io::tests::roundtrip_full_network_pre_and_post_solve ... ok
+test sweep::tests::warm_start_updates_derived_enthalpies_and_reduces_iterations ... ok
+test solver::network::tests::analytic_jacobian_matches_fd_and_auto_sparse_activates_on_large_coupled_network ... ok
+test components::ejector::tests::geometry_predictive_mode_reproduces_critical_subcritical_and_breakdown ... ok
+
+test result: ok. 159 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/coolprop_networks.rs (target/debug/build/tesrust/fcfcc2fba030aa4c/out/coolprop_networks-fcfcc2fba030aa4c)
+
+running 16 tests
+test default_characteristic_curves_load ... ok
+test network_reports_over_determined_status ... ok
+test network_reports_under_determined_status ... ok
+test merge_free_fluid_composition_solves_end_to_end ... ok
+test cycle1_live_ref_between_unknowns_and_user_defined_variable ... ok
+test network_stores_and_wires_power_heat_and_ha_connections ... ok
+test if97_and_incompressible_backends_solve_networks_end_to_end ... ok
+test network_solve_is_idempotent_and_populates_calc_results ... ok
+test design_to_offdesign_and_structural_report ... ok
+test user_defined_equation_solves_inside_network ... ok
+test power_connections_bus_motor_generator_and_pump_solve_end_to_end ... ok
+test cycle2_pure_rust_if97_rankine_units_hazen_subsystem_and_results_table ... ok
+test absorber_desorber_and_sparse_solver_solve_networks_end_to_end ... ok
+test cycle1_pipe_darcy_thermal_loss_and_offdesign_auto_switch ... ok
+test parameter_fitting_calibrates_pump_efficiency_on_network ... ok
+test cycle3_analytic_rsparse_rankine_libr_vle_and_network_optimization ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/integration.rs (target/debug/build/tesrust/c414726495eb4c57/out/integration-c414726495eb4c57)
+
+running 30 tests
+test common::parser_tests::parse_negative_exp ... ok
+test common::parser_tests::parse_nested ... ok
+test common::parser_tests::parse_simple_object ... ok
+test phase2_generator_motor_and_power_bus ... ok
+test phase2_heat_exchanger_energy_balance_residual_zero ... ok
+test phase2_ntu_effectiveness_counterflow_cr_one ... ok
+test phase2_condenser_and_desuperheater_residuals ... ok
+test phase2_sectioned_and_parallel_flow_ua_residuals ... ok
+test phase2_smoothed_lmtd_matches_standard_value ... ok
+test phase2_equation_fixtures_load_and_are_well_formed ... ok
+test phase2_merge_splitter_drum_residuals ... ok
+test phase2_solar_collector_and_parabolic_trough ... ok
+test phase3_displacement_machine_energy_balance_evaluates ... ok
+test all_equation_fixtures_load_and_are_well_formed ... ok
+test phase3_ha_connection_resolves_mass_flows ... ok
+test phase3_combustion_chamber_mass_flow_is_zero ... ok
+test phase3_io_schema_and_port_schema ... ok
+test phase3_polynomial_compressor_energy_balance_group ... ok
+test phase3_fuel_cell_energy_balance_evaluates ... ok
+test equation_fixtures_mass_flow_residual_is_zero ... ok
+test all_network_fixtures_load_and_are_well_formed ... ok
+test phase3_combustion_chamber_stoichiometry_evaluates ... ok
+test phase3_subsystem_interface_pressure_equality_is_zero ... ok
+test phase3_turbocompressor_char_map_evaluates ... ok
+test phase3_steam_turbine_eta_s_wet_evaluates ... ok
+test phase3_water_electrolyzer_eta_evaluates ... ok
+test equation_fixtures_fluid_equality_is_zero ... ok
+test phase3_equation_fixtures_load_and_are_well_formed ... ok
+test phase3_network_io_roundtrip ... ok
+test source_pump_sink_fixture_builds_and_solves ... ok
+
+test result: ok. 30 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/sweep_tests.rs (target/debug/build/tesrust/e9b8d0e36816e67f/out/sweep_tests-e9b8d0e36816e67f)
+
+running 4 tests
+test if97_rankine_sweep_2d_equals_sequential_cold ... ok
+test if97_offdesign_sweep_mode_equals_sequential_cold ... ok
+test if97_rankine_sweep_with_mid_chunk_failures_matches_sequential_cold ... ok
+test if97_rankine_parallel_warm_equals_sequential_cold ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+   Doc-tests tesrust
+
+running 1 test
+test src/solver/network.rs - solver::network::Network::if97 (line 211) ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.47s
+
+exit: 0
+
+$ cargo test -- --list --ignored
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.02s
+     Running unittests src/lib.rs (target/debug/build/tesrust/fc9d72526fca087d/out/tesrust-fc9d72526fca087d)
+components::ejector::tests::literature_benchmark_elbel_2008_co2: test
+components::ejector::tests::literature_benchmark_huang_1999_r141b: test
+
+2 tests, 0 benchmarks
+     Running tests/coolprop_networks.rs (target/debug/build/tesrust/fcfcc2fba030aa4c/out/coolprop_networks-fcfcc2fba030aa4c)
+0 tests, 0 benchmarks
+     Running tests/integration.rs (target/debug/build/tesrust/c414726495eb4c57/out/integration-c414726495eb4c57)
+0 tests, 0 benchmarks
+     Running tests/sweep_tests.rs (target/debug/build/tesrust/e9b8d0e36816e67f/out/sweep_tests-e9b8d0e36816e67f)
+0 tests, 0 benchmarks
+   Doc-tests tesrust
+0 tests, 0 benchmarks
+exit: 0

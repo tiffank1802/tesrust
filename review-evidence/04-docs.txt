@@ -1,0 +1,129 @@
+=== Environment ===
+rustc 1.100.1 (20ddd0171 2026-11-25)
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+Darwin MacBook-Air-tongue.local 27.2.0 Darwin Kernel Version 27.2.0: Wed Oct 14 23:47:07 PDT 2026; root:xnu-13432.41.4~25/RELEASE_ARM64_T8132 arm64
+
+$ cargo doc --no-deps
+ Documenting tesrust v0.3.0 (/Users/tongue/dev/tesrust)
+warning: unresolved link to `Connection`
+ --> src/lib.rs:4:25
+  |
+4 | //! …) as networks of [`Connection`]s and [`Component`]s, and solves the
+  |                         ^^^^^^^^^^ no item named `Connection` in scope
+  |
+  = help: to escape `[` and `]` characters, add '\' before them like `\[` or `\]`
+  = note: `#[warn(rustdoc::broken_intra_doc_links)]` on by default
+help: there's a similarly named item `connections`
+  |
+4 - //! …) as networks of [`Connection`]s and [`Component`]s, and solves the
+4 + //! …) as networks of [`connections`]s and [`Component`]s, and solves the
+  |
+
+warning: unresolved link to `Component`
+ --> src/lib.rs:4:45
+  |
+4 | //! …) as networks of [`Connection`]s and [`Component`]s, and solves the
+  |                                             ^^^^^^^^^ no item named `Component` in scope
+  |
+  = help: to escape `[` and `]` characters, add '\' before them like `\[` or `\]`
+help: there's a similarly named item `components`
+  |
+4 - //! …) as networks of [`Connection`]s and [`Component`]s, and solves the
+4 + //! …) as networks of [`Connection`]s and [`components`]s, and solves the
+  |
+
+warning: unresolved link to `Component::equations`
+  --> src/components/base.rs:98:53
+   |
+98 | ...f equations (via [`Component::equations`]);
+   |                       ^^^^^^^^^^^^^^^^^^^^ the trait `Component` has no associated item named `equations`
+
+warning: public documentation for `eval_jacobian_rows` links to private item `AnalyticJacobianRow`
+   --> src/components/base.rs:165:41
+    |
+165 | ...turning one [`AnalyticJacobianRow`] per residual entry
+    |                  ^^^^^^^^^^^^^^^^^^^ this item is private
+    |
+    = note: this link will resolve properly if you pass `--document-private-items`
+    = note: `#[warn(rustdoc::private_intra_doc_links)]` on by default
+
+warning: unresolved link to `CompId`
+  --> src/connections/mod.rs:10:56
+   |
+10 | ...eps those as [`CompId`] handles plus
+   |                   ^^^^^^ no item named `CompId` in scope
+   |
+   = help: to escape `[` and `]` characters, add '\' before them like `\[` or `\]`
+help: there's a similarly named item `ConnId`
+   |
+10 - //! the one it targets; the Rust port keeps those as [`CompId`] handles plus
+10 + //! the one it targets; the Rust port keeps those as [`ConnId`] handles plus
+   |
+
+warning: public documentation for `solver` links to private item `newton`
+ --> src/solver/mod.rs:8:9
+  |
+8 | //! - [`newton`]: a Newton solver with numerically-computed Jacobian entries
+  |         ^^^^^^ this item is private
+  |
+  = note: this link will resolve properly if you pass `--document-private-items`
+
+warning: public documentation for `solve_block_with_outcome` links to private item `super::newton::NewtonOutcome`
+   --> src/solver/decompose.rs:407:16
+    |
+407 |     /// full [`super::newton::NewtonOutcome`].
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this item is private
+    |
+    = note: this link will resolve properly if you pass `--document-private-items`
+
+warning: public documentation for `newton_solve` links to private item `NewtonOutcome`
+  --> src/solver/newton.rs:40:19
+   |
+40 | /// Returns the [`NewtonOutcome`].
+   |                   ^^^^^^^^^^^^^ this item is private
+   |
+   = note: this link will resolve properly if you pass `--document-private-items`
+
+warning: unresolved link to `PowerConnection`
+   --> src/solver/network.rs:311:17
+    |
+311 |     /// Add a [`PowerConnection`] to the network, returning its index.
+    |                 ^^^^^^^^^^^^^^^ no item named `PowerConnection` in scope
+    |
+    = help: to escape `[` and `]` characters, add '\' before them like `\[` or `\]`
+help: there's a similarly named item `Connection`
+    |
+311 -     /// Add a [`PowerConnection`] to the network, returning its index.
+311 +     /// Add a [`Connection`] to the network, returning its index.
+    |
+
+warning: unresolved link to `HeatConnection`
+   --> src/solver/network.rs:319:17
+    |
+319 |     /// Add a [`HeatConnection`] to the network, returning its index.
+    |                 ^^^^^^^^^^^^^^ no item named `HeatConnection` in scope
+    |
+    = help: to escape `[` and `]` characters, add '\' before them like `\[` or `\]`
+help: there's a similarly named item `Connection`
+    |
+319 -     /// Add a [`HeatConnection`] to the network, returning its index.
+319 +     /// Add a [`Connection`] to the network, returning its index.
+    |
+
+warning: unresolved link to `HAConnection`
+   --> src/solver/network.rs:327:17
+    |
+327 |     /// Add a [`HAConnection`] (humid air) to the network, returning it...
+    |                 ^^^^^^^^^^^^ no item named `HAConnection` in scope
+    |
+    = help: to escape `[` and `]` characters, add '\' before them like `\[` or `\]`
+help: there's a similarly named item `Connection`
+    |
+327 -     /// Add a [`HAConnection`] (humid air) to the network, returning its index.
+327 +     /// Add a [`Connection`] (humid air) to the network, returning its index.
+    |
+
+warning: `tesrust` (lib doc) generated 11 warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.63s
+   Generated /Users/tongue/dev/tesrust/target/doc/tesrust/index.html
+exit: 0

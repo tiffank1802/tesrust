@@ -1,0 +1,4 @@
+none
+
+# No Cargo [[bench]] targets or benches/ directory exist in this repo.
+# See examples/sweep_bench.rs (captured in 05-examples.txt) for the ad-hoc sweep benchmark.

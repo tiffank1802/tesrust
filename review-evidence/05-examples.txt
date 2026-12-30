@@ -1,0 +1,79 @@
+=== Environment ===
+rustc 1.100.1 (20ddd0171 2026-11-25)
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+Darwin MacBook-Air-tongue.local 27.2.0 Darwin Kernel Version 27.2.0: Wed Oct 14 23:47:07 PDT 2026; root:xnu-13432.41.4~25/RELEASE_ARM64_T8132 arm64
+
+=== Example: book_examples ===
+$ cargo run --example book_examples
+    Blocking waiting for file lock on package cache
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.02s
+     Running `target/debug/examples/book_examples`
+Backends actifs : eau/vapeur = IF97, R134a = mock
+
+=== [EX1] Pump (water 1 -> 5 bar, T=20 C, eta_s=0.80) ===
+status = Success
+h_in   = 84.012 kJ/kg
+h_out  = 84.513 kJ/kg
+P_pump = 500.853 W
+
+=== [EX2] Cycle frigorifique R134a (boucle fermée) ===
+status = Success
+  c1  | m=0.050 kg/s | p=12.000 bar | h= 30.133 kJ/kg | T= 55.45 C
+  c2  | m=0.050 kg/s | p=11.760 bar | h= -8.600 kJ/kg | T=  9.88 C
+  c3  | m=0.050 kg/s | p= 3.528 bar | h= -8.600 kJ/kg | T=  9.88 C
+  c4  | m=0.050 kg/s | p= 3.422 bar | h= -8.500 kJ/kg | T= 10.00 C
+  cc  | m=0.050 kg/s | p= 3.422 bar | h= -8.500 kJ/kg | T= 10.00 C
+P_comp = 1931.66 W | Q_cond = -1936.66 W | COP_chaud = 1.003
+
+=== [EX3] Cycle de Clausius-Rankine (eau 1 <-> 50 bar, 500 C) ===
+status = Success
+  c1  | m=2.00 kg/s | p=50.00 bar | h=  173.79 kJ/kg | T= 40.44 C
+  c2  | m=2.00 kg/s | p=50.00 bar | h= 3434.48 kJ/kg | T=500.00 C
+  c3  | m=2.00 kg/s | p= 1.00 bar | h= 2668.16 kJ/kg | T= 99.61 C
+  c4  | m=2.00 kg/s | p= 1.00 bar | h=  167.62 kJ/kg | T= 40.00 C
+  cc  | m=2.00 kg/s | p= 1.00 bar | h=  167.62 kJ/kg | T= 40.00 C
+P_pump = 12.3 kW | Q_in = 6521.4 kW | P_turb = -1532.6 kW | Q_cond = -5001.1 kW | eta_th = 23.31 %
+
+=== [EX4] Ejector (vapeur d'eau 5 bar / 1 bar, w=0.40) ===
+  hem_constant_pressure   | p_out = 1.504 bar | lift = 1.50x | h_out = 2816.10 kJ/kg | 2nd_law = true
+  elbel_0d                | p_out = 1.846 bar | lift = 1.85x | h_out = 2816.10 kJ/kg | 2nd_law = true
+  keenan_huang_1d         | p_out = 1.504 bar | lift = 1.50x | h_out = 2816.10 kJ/kg | 2nd_law = true
+
+=== [EX5] Vérification de résidus composants ===
+  Pipe (Q=-10 kW, pr=0.95)          | r_energy = 0.00e0 | r_pr = 0.00e0
+  HeatExchanger (Q1=-200kW, Q2=+200kW) | r_energy = 0.00e0
+  Merge (1+3 -> 4 kg/s, h_out=250kJ/kg)| r_mass   = 0.00e0 | r_energy = 0.00e0
+  CombustionChamber (17.2+1.0 -> 18.2) | r_mass   = 0.00e0
+exit: 0
+
+=== Example: parity_report ===
+$ cargo run --example parity_report
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.02s
+     Running `target/debug/examples/parity_report`
+Run with: cargo run --example parity_report --features coolprop
+exit: 0
+
+=== Example: sweep_bench ===
+$ cargo run --example sweep_bench
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.02s
+     Running `target/debug/examples/sweep_bench`
+=== IF97 Clausius-Rankine (p sweep 20..100 bar) (N = 200, chunk = 20, rayon threads = 10) ===
+  Mode               | Time (ms) | Total iter |   Iter/pt |     Speedup
+  ---------------------------------------------------------------------
+  sequential cold    |     42.37 |       2400 |     12.00 |       1.00x
+  sequential warm    |     34.89 |       1400 |      7.00 |       1.21x
+  parallel cold      |      8.24 |       2400 |     12.00 |       5.14x
+  parallel warm      |      7.81 |       1446 |      7.23 |       5.43x
+  max rel diff (par_warm vs seq_cold) = 1.45e-14
+
+=== IF97 Coupled Two-Sided HeatExchanger (T_hot sweep) (N = 200, chunk = 20, rayon threads = 10) ===
+  Mode               | Time (ms) | Total iter |   Iter/pt |     Speedup
+  ---------------------------------------------------------------------
+  sequential cold    |     98.99 |        908 |      4.54 |       1.00x
+  sequential warm    |     67.80 |        602 |      3.01 |       1.46x
+  parallel cold      |     17.60 |        908 |      4.54 |       5.62x
+  parallel warm      |     14.89 |        616 |      3.08 |       6.65x
+  max rel diff (par_warm vs seq_cold) = 1.22e-14
+
+exit: 0
+
